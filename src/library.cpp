@@ -1,0 +1,368 @@
+#include "library.h"
+#include "document.h"
+#include <QCryptographicHash>
+#include <QDirIterator>
+#include <QImageReader>
+#include <QSaveFile>
+#include <QSqlError>
+#include <QTemporaryFile>
+#include <QUuid>
+#include <QtConcurrentRun>
+
+static QString uid() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
+static void check(bool ok, QSqlError error) {
+    if (!ok)
+        throw std::runtime_error(error.text().toStdString());
+}
+QSqlQuery Library::query(QString sql, QVariantList values) const {
+    QSqlQuery q(db);
+    if (!q.prepare(sql))
+        check(false, q.lastError());
+    for (auto &v : values)
+        q.addBindValue(v);
+    if (!q.exec())
+        check(false, q.lastError());
+    return q;
+}
+
+Library::Library(const QString &root, QObject *parent)
+    : QAbstractListModel(parent), root(root), db(QSqlDatabase::addDatabase("QSQLITE", uid())) {
+    for (auto folder : {"/books", "/covers"})
+        if (!QDir().mkpath(root + folder))
+            throw std::runtime_error("Cannot create library directory");
+    db.setDatabaseName(root + "/library.db");
+    if (!db.open())
+        check(false, db.lastError());
+    query("PRAGMA foreign_keys=ON");
+    query("CREATE TABLE IF NOT EXISTS books(id TEXT PRIMARY KEY,hash TEXT UNIQUE,format TEXT,title "
+          "TEXT,author TEXT,publisher TEXT,year TEXT,"
+          "added INTEGER,opened INTEGER DEFAULT 0,status TEXT DEFAULT 'Unread',favorite INTEGER "
+          "DEFAULT 0,progress REAL DEFAULT 0,position TEXT)");
+    query("CREATE TABLE IF NOT EXISTS collections(name TEXT PRIMARY KEY COLLATE NOCASE)");
+    query("CREATE TABLE IF NOT EXISTS memberships(book REFERENCES books ON DELETE CASCADE,name "
+          "TEXT COLLATE NOCASE REFERENCES collections ON DELETE CASCADE ON UPDATE CASCADE,PRIMARY "
+          "KEY(book,name))");
+    query("CREATE TABLE IF NOT EXISTS tags(book REFERENCES books ON DELETE CASCADE,name TEXT "
+          "COLLATE NOCASE,PRIMARY KEY(book,name))");
+    query("CREATE TABLE IF NOT EXISTS highlights(id INTEGER PRIMARY KEY,book REFERENCES books ON "
+          "DELETE CASCADE,page INTEGER,quote TEXT,color TEXT,geometry TEXT)");
+    query("CREATE TABLE IF NOT EXISTS bookmarks(id INTEGER PRIMARY KEY,book REFERENCES books ON "
+          "DELETE CASCADE,position TEXT)");
+    refresh();
+}
+Library::~Library() {
+    importJob.waitForFinished();
+    auto name = db.connectionName();
+    db = {};
+    QSqlDatabase::removeDatabase(name);
+}
+void Library::transact(const std::function<void()> &work) {
+    try {
+        if (!db.transaction())
+            check(false, db.lastError());
+        work();
+        if (!db.commit())
+            check(false, db.lastError());
+    } catch (const std::exception &e) {
+        db.rollback();
+        emit message(e.what());
+        return;
+    }
+    refresh();
+}
+
+QVariant Library::data(const QModelIndex &index, int role) const {
+    if (!index.isValid() || index.row() >= visible.size() || role != Qt::UserRole)
+        return {};
+    return visible.at(index.row());
+}
+QVariantMap Library::lookup(QString id) const {
+    for (const auto &b : books)
+        if (b["id"] == id)
+            return b;
+    return {};
+}
+QString Library::path(QString id) const {
+    auto b = lookup(id);
+    if (b.isEmpty())
+        return {};
+    return root + "/books/" + id + "." + b["format"].toString();
+}
+
+void Library::refresh() {
+    books.clear();
+    quotes.clear();
+    shelves.clear();
+    keywords.clear();
+    writers.clear();
+    QHash<QString, QStringList> members, tags;
+    auto q = query("SELECT name FROM collections ORDER BY name");
+    while (q.next())
+        shelves << q.value(0).toString();
+    q = query("SELECT * FROM memberships ORDER BY name");
+    while (q.next())
+        members[q.value(0).toString()] << q.value(1).toString();
+    q = query("SELECT * FROM tags ORDER BY name");
+    while (q.next()) {
+        auto tag = q.value(1).toString();
+        tags[q.value(0).toString()] << tag;
+        if (!keywords.contains(tag, Qt::CaseInsensitive))
+            keywords << tag;
+    }
+    QHash<QString, int> rows;
+    q = query("SELECT * FROM books");
+    while (q.next()) {
+        QString id = q.value("id").toString(), author = q.value("author").toString();
+        QVariantMap b;
+        for (auto key : {"id", "title", "author", "publisher", "year", "format", "status",
+                         "favorite", "progress", "added", "opened"})
+            b[key] = q.value(key);
+        b["collections"] = members.value(id);
+        b["tags"] = tags.value(id);
+        auto cover = root + "/covers/" + id + ".png";
+        b["cover"] = QFile::exists(cover) ? QUrl::fromLocalFile(cover).toString() : QString();
+        if (!author.isEmpty() && !writers.contains(author))
+            writers << author;
+        rows[id] = books.size();
+        books << b;
+    }
+    writers.sort(Qt::CaseInsensitive);
+    q = query("SELECT * FROM highlights ORDER BY id DESC");
+    while (q.next()) {
+        auto &b = books[rows.value(q.value("book").toString())];
+        auto h = b;
+        for (auto key : {"quote", "page", "color"})
+            h[key] = q.value(key);
+        h["markId"] = q.value("id");
+        quotes << h;
+        b["passages"] = b["passages"].toString() + "\n" + h["quote"].toString();
+    }
+    applyFilter();
+}
+
+void Library::filter(QString section, QString group, QString search, QString sort,
+                     bool descending) {
+    this->section = section;
+    this->group = group;
+    this->search = search.trimmed();
+    this->sort = sort;
+    this->descending = descending;
+    applyFilter();
+}
+void Library::applyFilter() {
+    beginResetModel();
+    visible.clear();
+    for (const auto &b : section == "Highlights" ? quotes : books) {
+        if (section == "Favorites" && !b["favorite"].toBool())
+            continue;
+        if ((section == "Unread" || section == "Reading" || section == "Finished") &&
+            b["status"] != section)
+            continue;
+        if ((section == "collections" || section == "tags") &&
+            !b[section].toStringList().contains(group, Qt::CaseInsensitive))
+            continue;
+        if (section == "authors" && b["author"] != group)
+            continue;
+        if (!search.isEmpty()) {
+            QStringList fields = b["tags"].toStringList() + b["collections"].toStringList();
+            for (auto key :
+                 {"title", "author", "publisher", "year", "format", "status", "quote", "passages"})
+                fields << b[key].toString();
+            if (!fields.join("\n").contains(search, Qt::CaseInsensitive))
+                continue;
+        }
+        visible << b;
+    }
+    if (section != "Highlights")
+        std::sort(visible.begin(), visible.end(), [this](const auto &a, const auto &b) {
+            auto left = a[sort], right = b[sort];
+            int cmp =
+                left.typeId() == QMetaType::QString
+                    ? QString::localeAwareCompare(left.toString().toLower(),
+                                                  right.toString().toLower())
+                    : (left.toDouble() > right.toDouble()) - (left.toDouble() < right.toDouble());
+            if (!cmp)
+                return a["id"].toString() < b["id"].toString();
+            return descending ? cmp > 0 : cmp < 0;
+        });
+    endResetModel();
+    emit changed();
+}
+
+static void saveCover(QString path, QImage image) {
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) ||
+        !image.scaled(520, 780, Qt::KeepAspectRatio, Qt::SmoothTransformation).save(&file, "PNG") ||
+        !file.commit())
+        throw std::runtime_error("Cannot save cover");
+}
+void Library::commitImport(const QString &file, QString hash, QString format, QVariantMap meta,
+                           QImage cover) {
+    if (query("SELECT 1 FROM books WHERE hash=?", {hash}).next()) {
+        ++duplicates;
+        return;
+    }
+    auto id = uid(), dest = root + "/books/" + id + "." + format,
+         thumb = root + "/covers/" + id + ".png";
+    if (!QFile::rename(file, dest))
+        throw std::runtime_error("Cannot store book");
+    try {
+        if (!cover.isNull())
+            saveCover(thumb, cover);
+        query("INSERT INTO books(id,hash,format,title,author,publisher,year,added) "
+              "VALUES(?,?,?,?,?,?,?,?)",
+              {id, hash, format, meta["title"], meta["author"], meta["publisher"], meta["year"],
+               QDateTime::currentMSecsSinceEpoch()});
+        ++added;
+    } catch (...) {
+        QFile::remove(dest);
+        QFile::remove(thumb);
+        throw;
+    }
+}
+void Library::importFiles(const QList<QUrl> &urls) {
+    if (busy || urls.isEmpty())
+        return;
+    busy = true;
+    emit busyChanged();
+    added = duplicates = 0;
+    failures.clear();
+    importJob = QtConcurrent::run([this, urls] {
+        QStringList files;
+        for (const auto &url : urls) {
+            QString path = url.toLocalFile();
+            if (path.isEmpty())
+                continue;
+            if (QFileInfo(path).isDir()) {
+                QDirIterator it(path, {"*.pdf", "*.epub"}, QDir::Files,
+                                QDirIterator::Subdirectories);
+                while (it.hasNext())
+                    files << it.next();
+            } else
+                files << path;
+        }
+        for (auto &path : files) {
+            try {
+                QFile source(path);
+                QString fmt = QFileInfo(path).suffix().toLower();
+                if (fmt != "pdf" && fmt != "epub")
+                    throw std::runtime_error("Unsupported format");
+                auto temp = std::make_shared<QTemporaryFile>(root + "/books/import-XXXXXX." + fmt);
+                if (!source.open(QIODevice::ReadOnly) || !temp->open())
+                    throw std::runtime_error("Cannot open file");
+                QCryptographicHash hash(QCryptographicHash::Sha256);
+                while (!source.atEnd()) {
+                    auto block = source.read(1024 * 1024);
+                    if (block.isEmpty() || temp->write(block) != block.size())
+                        throw std::runtime_error("Copy failed");
+                    hash.addData(block);
+                }
+                if (!temp->flush())
+                    throw std::runtime_error("Copy failed");
+                temp->close();
+                auto digest = QString::fromLatin1(hash.result().toHex());
+                Document doc(temp->fileName());
+                if (bool(doc.doc.fz_is_document_reflowable()) != (fmt == "epub"))
+                    throw std::runtime_error("Unexpected document format");
+                auto meta = doc.metadata();
+                if (meta["title"].toString().isEmpty())
+                    meta["title"] = QFileInfo(path).completeBaseName();
+                auto image = doc.render(0, 460);
+                temp->moveToThread(thread());
+                QMetaObject::invokeMethod(this, [this, temp, digest, fmt, meta, image, path] {
+                    try {
+                        commitImport(temp->fileName(), digest, fmt, meta, image);
+                    } catch (const std::exception &e) {
+                        failures << QFileInfo(path).fileName() + " — " + e.what();
+                    }
+                });
+            } catch (const std::exception &e) {
+                QMetaObject::invokeMethod(this, [this, name = QFileInfo(path).fileName(),
+                                                 error = QString::fromUtf8(e.what())] {
+                    failures << name + " — " + error;
+                });
+            }
+        }
+        QMetaObject::invokeMethod(this, [this] {
+            refresh();
+            busy = false;
+            emit busyChanged();
+            auto summary = QString("Added %1 · %2 duplicates · %3 failed")
+                               .arg(added)
+                               .arg(duplicates)
+                               .arg(failures.size());
+            if (!failures.isEmpty())
+                summary += "\n" + failures.mid(0, 4).join("\n");
+            emit message(summary);
+        });
+    });
+}
+
+void Library::edit(QStringList ids, QVariantMap changes) {
+    transact([&] {
+        for (auto &id : ids) {
+            for (auto key : {"title", "author", "publisher", "year", "favorite", "status"})
+                if (changes.contains(key))
+                    query(QString("UPDATE books SET %1=? WHERE id=?").arg(key), {changes[key], id});
+            for (QString key :
+                 {"tags", "collections", "addTags", "addCollections", "removeCollections"}) {
+                if (!changes.contains(key))
+                    continue;
+                QString table = key.endsWith("tags", Qt::CaseInsensitive) ? "tags" : "memberships";
+                if (key == "tags" || key == "collections")
+                    query("DELETE FROM " + table + " WHERE book=?", {id});
+                for (auto name : changes[key].toStringList()) {
+                    name = name.trimmed();
+                    if (name.isEmpty())
+                        continue;
+                    if (key == "removeCollections")
+                        query("DELETE FROM memberships WHERE book=? AND name=?", {id, name});
+                    else
+                        query("INSERT OR IGNORE INTO " + table + " VALUES(?,?)", {id, name});
+                }
+            }
+        }
+    });
+}
+void Library::renameCollection(QString from, QString to) {
+    to = to.trimmed();
+    transact([&] {
+        if (from.isEmpty())
+            query("INSERT INTO collections VALUES(?)", {to});
+        else if (to.isEmpty())
+            query("DELETE FROM collections WHERE name=?", {from});
+        else
+            query("UPDATE collections SET name=? WHERE name=?", {to, from});
+    });
+}
+void Library::replaceCover(QString id, QUrl url) {
+    if (lookup(id).isEmpty())
+        return;
+    try {
+        QImageReader reader(url.toLocalFile());
+        reader.setAutoTransform(true);
+        auto image = reader.read();
+        if (image.isNull())
+            throw std::runtime_error("Cannot load image");
+        saveCover(root + "/covers/" + id + ".png", image);
+        refresh();
+    } catch (const std::exception &e) {
+        emit message(e.what());
+    }
+}
+void Library::remove(QStringList ids) {
+    QStringList files;
+    transact([&] {
+        for (auto &id : ids)
+            if (!lookup(id).isEmpty()) {
+                files << path(id) << root + "/covers/" + id + ".png";
+                query("DELETE FROM books WHERE id=?", {id});
+            }
+    });
+    for (auto &id : ids)
+        if (!lookup(id).isEmpty())
+            return;
+    for (auto &file : files)
+        if (QFile::exists(file) && !QFile::remove(file))
+            emit message("Could not remove " + file);
+}
