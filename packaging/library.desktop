@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Library
+Comment=Organize and read PDF and EPUB books
+Type=Application
+Exec=library
+Icon=library
+Terminal=false
+Categories=Office;Viewer;Literature;
