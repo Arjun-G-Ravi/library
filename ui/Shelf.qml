@@ -501,6 +501,24 @@ Item {
         onAccepted: change({category:bulkCategory.editText.trim()})
     }
     Sheet {
+        id: calibreDetails
+        title: "Imported Calibre metadata"
+        standardButtons: Dialog.Close
+        width: Math.min(560,shelfView.width-40)
+        height: Math.min(580,shelfView.height-40)
+        contentItem: ScrollView {
+            TextArea {
+                readOnly: true
+                selectByMouse: true
+                wrapMode: TextEdit.Wrap
+                textFormat: TextEdit.PlainText
+                text: Object.entries(chosen.calibre || {}).map(([key,value]) =>
+                      key.charAt(0).toUpperCase()+key.slice(1).replace(/_/g," ")+"\n"+
+                      (Array.isArray(value) ? value.join(", ") : value)).join("\n\n")
+            }
+        }
+    }
+    Sheet {
         id: editor
         title: "Edit book"
         contentItem: GridLayout {
@@ -519,7 +537,11 @@ Item {
             TextField { id: tags; Layout.fillWidth: true; placeholderText: "Comma-separated tags" }
             Label { text: "Collections" }
             Label { Layout.fillWidth: true; elide: Text.ElideRight; text: chosen.collections ? chosen.collections.join(", ") || "None" : ""; textFormat: Text.PlainText }
-            Tool { text: "Replace cover…"; Layout.columnSpan: 2; onClicked: coverPicker.open() }
+            RowLayout {
+                Layout.columnSpan: 2
+                Tool { text: "Replace cover…"; onClicked: coverPicker.open() }
+                Tool { text: "Calibre details"; visible: !!chosen.calibre; onClicked: calibreDetails.open() }
+            }
         }
         onAccepted: {
             catalog.edit([chosen.id],{title:titleField.text.trim() || chosen.title,author:authorField.text.trim(),

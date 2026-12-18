@@ -1,8 +1,10 @@
 #include "library.h"
+#include "calibre.h"
 #include "document.h"
 #include <QCryptographicHash>
 #include <QDirIterator>
 #include <QImageReader>
+#include <QJsonDocument>
 #include <QSaveFile>
 #include <QSqlError>
 #include <QSqlRecord>
@@ -43,6 +45,8 @@ Library::Library(const QString &root, QObject *parent)
           "DEFAULT 0,progress REAL DEFAULT 0,position TEXT)");
     if (!db.record("books").contains("category"))
         query("ALTER TABLE books ADD COLUMN category TEXT NOT NULL DEFAULT ''");
+    query("CREATE TABLE IF NOT EXISTS calibre(book TEXT PRIMARY KEY REFERENCES books ON DELETE "
+          "CASCADE,metadata BLOB)");
     query("CREATE TABLE IF NOT EXISTS collections(name TEXT PRIMARY KEY COLLATE NOCASE)");
     query("CREATE TABLE IF NOT EXISTS memberships(book REFERENCES books ON DELETE CASCADE,name "
           "TEXT COLLATE NOCASE REFERENCES collections ON DELETE CASCADE ON UPDATE CASCADE,PRIMARY "
@@ -116,7 +120,8 @@ void Library::refresh() {
             keywords << tag;
     }
     QHash<QString, int> rows;
-    q = query("SELECT * FROM books");
+    q = query(
+        "SELECT books.*,calibre.metadata FROM books LEFT JOIN calibre ON books.id=calibre.book");
     while (q.next()) {
         QString id = q.value("id").toString(), author = q.value("author").toString();
         QVariantMap b;
@@ -125,6 +130,8 @@ void Library::refresh() {
             b[key] = q.value(key);
         b["collections"] = members.value(id);
         b["tags"] = tags.value(id);
+        if (!q.value("metadata").isNull())
+            b["calibre"] = QJsonDocument::fromJson(q.value("metadata").toByteArray()).toVariant();
         auto cover = root + "/covers/" + id + ".png";
         b["cover"] = QFile::exists(cover) ? QUrl::fromLocalFile(cover).toString() : QString();
         if (!author.isEmpty() && !writers.contains(author))
@@ -246,25 +253,58 @@ static void saveCover(QString path, QImage image) {
 }
 void Library::commitImport(const QString &file, QString hash, QString format, QVariantMap meta,
                            QImage cover) {
-    if (query("SELECT 1 FROM books WHERE hash=?", {hash}).next()) {
+    auto existing = query("SELECT * FROM books WHERE hash=?", {hash});
+    const bool duplicate = existing.next();
+    auto calibre = meta.take("calibre").toMap();
+    if (duplicate && calibre.isEmpty()) {
         ++duplicates;
         return;
     }
-    auto id = uid(), dest = root + "/books/" + id + "." + format,
-         thumb = root + "/covers/" + id + ".png";
-    if (!QFile::rename(file, dest))
+    auto id = duplicate ? existing.value("id").toString() : uid(),
+         dest = root + "/books/" + id + "." + format, thumb = root + "/covers/" + id + ".png";
+    if (!duplicate && !QFile::rename(file, dest))
         throw std::runtime_error("Cannot store book");
     try {
-        if (!cover.isNull())
-            saveCover(thumb, cover);
-        query("INSERT INTO books(id,hash,format,title,author,publisher,year,added) "
-              "VALUES(?,?,?,?,?,?,?,?)",
-              {id, hash, format, meta["title"], meta["author"], meta["publisher"], meta["year"],
-               QDateTime::currentMSecsSinceEpoch()});
-        ++added;
+        if (!db.transaction())
+            check(false, db.lastError());
+        if (!duplicate) {
+            if (!cover.isNull())
+                saveCover(thumb, cover);
+            query("INSERT INTO books(id,hash,format,title,author,publisher,year,added) "
+                  "VALUES(?,?,?,?,?,?,?,?)",
+                  {id, hash, format, meta["title"], meta["author"], meta["publisher"], meta["year"],
+                   QDateTime::currentMSecsSinceEpoch()});
+        }
+        if (!calibre.isEmpty()) {
+            const auto tags = calibre["tags"].toStringList();
+            if (!tags.isEmpty() && (!duplicate || existing.value("category").toString().isEmpty()))
+                query("UPDATE books SET category=? WHERE id=?", {tags.first(), id});
+            for (auto &tag : tags)
+                query("INSERT OR IGNORE INTO tags VALUES(?,?)", {id, tag});
+            for (auto key : {"title", "author", "year", "publisher"}) {
+                // Preserve local edits when enriching a previously imported file.
+                if (duplicate && !existing.value(key).toString().isEmpty() &&
+                    existing.value(key) != meta[key])
+                    continue;
+                if (!calibre.value(key).toString().isEmpty())
+                    query(QString("UPDATE books SET %1=? WHERE id=?").arg(key), {calibre[key], id});
+            }
+            query("INSERT OR REPLACE INTO calibre VALUES(?,?)",
+                  {id, QJsonDocument::fromVariant(calibre).toJson(QJsonDocument::Compact)});
+        }
+        existing.finish();
+        if (!db.commit())
+            check(false, db.lastError());
+        if (duplicate)
+            ++merged;
+        else
+            ++added;
     } catch (...) {
-        QFile::remove(dest);
-        QFile::remove(thumb);
+        db.rollback();
+        if (!duplicate) {
+            QFile::remove(dest);
+            QFile::remove(thumb);
+        }
         throw;
     }
 }
@@ -335,7 +375,7 @@ void Library::importFiles(const QList<QUrl> &urls) {
         return;
     busy = true;
     emit busyChanged();
-    added = duplicates = 0;
+    added = duplicates = merged = 0;
     failures.clear();
     importJob = QtConcurrent::run([this, urls] {
         QStringList files;
@@ -378,6 +418,20 @@ void Library::importFiles(const QList<QUrl> &urls) {
                 if (meta["title"].toString().isEmpty())
                     meta["title"] = QFileInfo(path).completeBaseName();
                 auto image = doc.epub ? epubCover(temp->fileName(), meta) : doc.render(0, 460);
+                const QFileInfo info(path);
+                auto calibre = calibreMetadata(info);
+                if (!calibre.isEmpty()) {
+                    meta["calibre"] = calibre;
+                    auto jpg = info.dir().filePath(info.completeBaseName() + ".jpg");
+                    if (!QFile::exists(jpg))
+                        jpg = info.dir().filePath("cover.jpg");
+                    QImageReader reader(jpg);
+                    if (reader.canRead()) {
+                        auto art = reader.read();
+                        if (!art.isNull())
+                            image = art;
+                    }
+                }
                 temp->moveToThread(thread());
                 QMetaObject::invokeMethod(this, [this, temp, digest, fmt, meta, image, path] {
                     try {
@@ -401,6 +455,8 @@ void Library::importFiles(const QList<QUrl> &urls) {
                                .arg(added)
                                .arg(duplicates)
                                .arg(failures.size());
+            if (merged)
+                summary += QString(" · %1 matched Calibre books").arg(merged);
             if (!failures.isEmpty())
                 summary += "\n" + failures.mid(0, 4).join("\n");
             emit message(summary);

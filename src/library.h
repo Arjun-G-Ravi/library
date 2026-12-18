@@ -56,6 +56,6 @@ class Library : public QAbstractListModel {
     QString section = "All Books", group, search, sort = "category";
     bool descending = false, busy = false;
     QFuture<void> importJob;
-    int added = 0, duplicates = 0;
+    int added = 0, duplicates = 0, merged = 0;
     QStringList failures;
 };

@@ -194,6 +194,53 @@ class Tests : public QObject {
         QVERIFY(larger.position(page + 1)["character"].toInt() > pos["character"].toInt());
         QVERIFY(larger.render(0, 420).pixelColor(0, 0).lightness() < 60);
     }
+    void calibreImport() {
+        QTemporaryDir temp;
+        QDir source(temp.filePath("Calibre"));
+        QVERIFY(source.mkpath("Writer/Book (1)"));
+        QString path = source.filePath("Writer/Book (1)/Book.pdf");
+        makePdf(path);
+        QFile opf(source.filePath("Writer/Book (1)/metadata.opf"));
+        QVERIFY(opf.open(QIODevice::WriteOnly));
+        opf.write(R"(<package xmlns:dc="urn:dc"><metadata>
+          <dc:title>Calibre title</dc:title><dc:creator>Author</dc:creator><dc:subject>Nature</dc:subject>
+          <dc:subject>Forests</dc:subject><meta name="calibre:rating" content="8"/>
+          </metadata></package>)");
+        opf.close();
+        Library db(temp.filePath("managed"));
+        QSignalSpy report(&db, &Library::message);
+        db.importFiles({QUrl::fromLocalFile(source.path())});
+        QTRY_COMPARE(report.size(), 1);
+        QCOMPARE(db.total(), 1);
+        auto book = db.data(db.index(0), Qt::UserRole).toMap();
+        QCOMPARE(book["title"].toString(), "Calibre title");
+        QCOMPARE(book["author"].toString(), "Author");
+        QCOMPARE(book["category"].toString(), "Nature");
+        QCOMPARE(book["calibre"].toMap()["rating"].toString(), "8");
+        QCOMPARE(db.tags(), QStringList({"Forests", "Nature"}));
+        QString id = book["id"].toString();
+        db.edit({id}, {{"title", "My local title"},
+                       {"category", "Botany"},
+                       {"addTags", QStringList{"Mine"}}});
+        {
+            auto c = QSqlDatabase::addDatabase("QSQLITE", "calibreFixture");
+            c.setDatabaseName(source.filePath("metadata.db"));
+            QVERIFY(c.open());
+            QSqlQuery q(c);
+            QVERIFY(q.exec("CREATE TABLE books AS SELECT 1 id,'New title' title,'2023-01-01' "
+                           "pubdate,'Writer/Book (1)' path"));
+            QVERIFY(q.exec("CREATE TABLE data AS SELECT 1 book,'Book' name,'PDF' format"));
+            QVERIFY(q.exec("CREATE TABLE tags AS SELECT 1 id,'Science' name"));
+            QVERIFY(q.exec("CREATE TABLE books_tags_link AS SELECT 1 id,1 book,1 tag"));
+        }
+        QSqlDatabase::removeDatabase("calibreFixture");
+        db.importFiles({QUrl::fromLocalFile(path)});
+        QTRY_COMPARE(report.size(), 2);
+        QCOMPARE(db.total(), 1);
+        QCOMPARE(db.lookup(id)["category"].toString(), "Botany");
+        QCOMPARE(db.lookup(id)["title"].toString(), "My local title");
+        QCOMPARE(db.tags(), QStringList({"Forests", "Mine", "Nature", "Science"}));
+    }
     void categories() {
         QTemporaryDir temp;
         Library db(temp.path());
