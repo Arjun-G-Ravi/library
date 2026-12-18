@@ -199,16 +199,20 @@ QVariantMap Reader::select(int first, QPointF a, int last, QPointF b) {
         QStringList quotes;
         for (int i = first; i <= last; ++i) {
             QRectF r = document->bounds(i);
-            FzStextOptions opts(0);
-            FzStextPage text(document->doc, i, opts);
+            // A drag generates many pointer events over the same lines.
+            if (!document->selectionPages.contains(i)) {
+                FzStextOptions opts(0);
+                document->selectionPages.insert(i, new FzStextPage(document->doc, i, opts));
+            }
+            auto text = document->selectionPages.object(i)->m_internal;
             fz_point start = i == first ? fz_point{float(a.x() + r.x()), float(a.y() + r.y())}
                                         : fz_point{float(r.left()), float(r.top())};
             fz_point end = i == last ? fz_point{float(b.x() + r.x()), float(b.y() + r.y())}
                                      : fz_point{float(r.right()), float(r.bottom())};
-            auto quads = ll_fz_highlight_selection2(text.m_internal, start, end, 8192);
+            auto quads = ll_fz_highlight_selection2(text, start, end, 8192);
             if (quads.empty())
                 continue;
-            char *s = ll_fz_copy_selection(text.m_internal, start, end, 0);
+            char *s = ll_fz_copy_selection(text, start, end, 0);
             QString quote = QString::fromUtf8(s).trimmed();
             ll_fz_free(s);
             if (quote.isEmpty())

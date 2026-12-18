@@ -1,4 +1,5 @@
 #pragma once
+#include <QCache>
 #include <QImage>
 #include <QVariantMap>
 #include <mupdf/classes.h>
@@ -16,5 +17,6 @@ class Document {
     QVariantMap metadata() const;
     QImage render(int page, int width) const;
     mupdf::FzDocument doc;
+    QCache<int, mupdf::FzStextPage> selectionPages{4};
     int count;
 };
