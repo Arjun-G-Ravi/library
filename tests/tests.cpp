@@ -156,6 +156,11 @@ class Tests : public QObject {
         QCOMPARE(reader.highlights().first().toMap()["color"].toString(), "blue");
         reader.changeHighlight(mark, "");
         QVERIFY(reader.highlights().isEmpty());
+        reader.highlight(reader.select(0, {44, 77}, 0, {320, 77}), "yellow");
+        reader.highlight(reader.select(0, {44, 115}, 0, {325, 115}), "green");
+        db.refresh();
+        QCOMPARE(reader.highlights().size(), 2);
+        QCOMPARE(db.rowCount(), 1);
         reader.bookmark(2);
         QVERIFY(reader.bookmarks().isEmpty());
     }

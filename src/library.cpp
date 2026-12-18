@@ -129,6 +129,7 @@ void Library::refresh() {
         books << b;
     }
     writers.sort(Qt::CaseInsensitive);
+    QHash<QString, QStringList> passages;
     q = query("SELECT * FROM highlights ORDER BY id DESC");
     while (q.next()) {
         auto &b = books[rows.value(q.value("book").toString())];
@@ -137,7 +138,10 @@ void Library::refresh() {
             h[key] = q.value(key);
         h["markId"] = q.value("id");
         quotes << h;
-        b["passages"] = b["passages"].toString() + "\n" + h["quote"].toString();
+        passages[q.value("book").toString()] << h["quote"].toString();
+    }
+    for (auto it = passages.cbegin(); it != passages.cend(); ++it) {
+        books[rows.value(it.key())]["passages"] = it.value().join("\n");
     }
     applyFilter();
 }
@@ -179,7 +183,7 @@ void Library::applyFilter() {
         std::sort(visible.begin(), visible.end(), [this](const auto &a, const auto &b) {
             auto left = a[sort], right = b[sort];
             int cmp =
-                left.typeId() == QMetaType::QString
+                (sort == "title" || sort == "author")
                     ? QString::localeAwareCompare(left.toString().toLower(),
                                                   right.toString().toLower())
                     : (left.toDouble() > right.toDouble()) - (left.toDouble() < right.toDouble());
