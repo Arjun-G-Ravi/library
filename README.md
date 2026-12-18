@@ -23,7 +23,7 @@ To install the executable, desktop entry, icon and license just for your account
 
 ## Use the library
 
-- Drop local books into the window or choose **Add books**. Folder imports include subdirectories. Identical files are skipped. Books are copied, so moving the source file is safe.
+- Drop files or a folder into the window. You can also click **Import folder** on the empty shelf or choose **Add books → Import folder…** at any time. Library copies PDFs and EPUBs from the folder and its subfolders, skips identical files and leaves the originals in place.
 - Click a cover to read. Right-click a book for metadata, cover replacement, tags, collections, status and favorites. Select more books by clicking them while selection is active. Escape clears the selection.
 - Create a collection with the **+** beside Collections. Removing a collection keeps the books. Removing a book deletes its managed copy, bookmarks and highlights after confirmation.
 - Search the library by metadata, tag, collection or highlighted passage. **Highlights** shows individual passages and opens them in context. To search the text of a whole book, open it first.

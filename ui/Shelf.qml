@@ -353,10 +353,15 @@ Item {
                 Glyph { name: quotes ? "mark" : "open"; implicitWidth: 46; implicitHeight: 46; ink: palette.highlight; Layout.alignment: Qt.AlignHCenter }
                 Label { text: catalog.importing ? "Importing books…" : search.text ? "No matches" : quotes ? "No highlights yet" : catalog.total ? "No books here yet" : "Add your first book"
                     font.family: "Liberation Serif"; font.pixelSize: 27; Layout.alignment: Qt.AlignHCenter }
-                Label { text: search.text ? "Try a different title, author or tag." : quotes ? "Highlighted PDF passages appear here." : catalog.total ? "Organize books from All Books." : "Drop PDF or EPUB files here, or choose a folder."
+                Label { text: search.text ? "Try a different title, author or tag." : quotes ? "Highlighted PDF passages appear here." : catalog.total ? "Organize books from All Books." : "Drop PDFs, EPUBs or a whole folder here."
                     color: palette.placeholderText; Layout.alignment: Qt.AlignHCenter }
-                Tool { visible: !catalog.total && !catalog.importing; Layout.alignment: Qt.AlignHCenter; Layout.topMargin: 8
-                    text: "Choose files"; primary: true; symbol: "plus"; onClicked: picker.open() }
+                RowLayout {
+                    visible: !catalog.total && !catalog.importing
+                    Layout.alignment: Qt.AlignHCenter; Layout.topMargin: 8
+                    spacing: 12
+                    Tool { text: "Choose files"; primary: true; symbol: "plus"; onClicked: picker.open() }
+                    Tool { text: "Import folder"; symbol: "folder"; onClicked: folder.open() }
+                }
             }
         }
     }

@@ -180,6 +180,28 @@ class Tests : public QObject {
         QVERIFY(larger.position(page + 1)["character"].toInt() > pos["character"].toInt());
         QVERIFY(larger.render(0, 420).pixelColor(0, 0).lightness() < 60);
     }
+    void folderImport() {
+        QTemporaryDir temp;
+        QDir source(temp.filePath("My Books"));
+        QVERIFY(source.mkpath("fiction/novels"));
+        makePdf(source.filePath("one.pdf"), "First");
+        makePdf(source.filePath("fiction/two.PDF"), "Second");
+        makeEpub(source.filePath("fiction/novels/three.ePub"));
+        QVERIFY(QFile::copy(source.filePath("one.pdf"), source.filePath("fiction/copy.pdf")));
+        QFile notes(source.filePath("fiction/notes.txt"));
+        QVERIFY(notes.open(QIODevice::WriteOnly));
+        notes.close();
+
+        Library db(temp.filePath("managed"));
+        QSignalSpy report(&db, &Library::message);
+        db.importFiles({QUrl::fromLocalFile(source.path())});
+        QTRY_VERIFY(!report.isEmpty());
+        QCOMPARE(report.first().first().toString(), "Added 3 · 1 duplicates · 0 failed");
+        QCOMPARE(db.total(), 3);
+        db.filter("All Books", "", "epub", "title", false);
+        QCOMPARE(db.rowCount(), 1);
+        QVERIFY(source.exists("fiction/novels/three.ePub"));
+    }
     void imports() {
         QTemporaryDir temp;
         QString pdf = temp.filePath("a.pdf"), root = temp.filePath("managed");
