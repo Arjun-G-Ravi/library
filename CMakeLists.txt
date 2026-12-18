@@ -18,7 +18,7 @@ target_link_libraries(core PUBLIC Qt6::Quick Qt6::Sql Qt6::Concurrent ${MUPDF_CP
 qt_add_executable(library src/main.cpp)
 target_link_libraries(library PRIVATE core Qt6::Quick Qt6::QuickControls2 Qt6::Svg)
 qt_add_resources(library interface PREFIX "/" FILES
-    ui/Shelf.qml ui/Cover.qml ui/Main.qml ui/Tool.qml ui/Glyph.qml packaging/library.svg)
+    ui/ReaderView.qml ui/Shelf.qml ui/Cover.qml ui/Main.qml ui/Tool.qml ui/Glyph.qml packaging/library.svg)
 install(TARGETS library RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES packaging/library.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES packaging/library.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)

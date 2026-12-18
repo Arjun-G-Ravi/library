@@ -15,6 +15,7 @@ ApplicationWindow {
     font.pixelSize: 14
     Settings {
         id: prefs
+        location: StandardPaths.writableLocation(StandardPaths.AppConfigLocation) + "/settings.ini"
         property int theme: 0
         property bool listMode: false
         property bool sidebar: true
@@ -23,9 +24,9 @@ ApplicationWindow {
     palette.window: dark ? "#202421" : "#faf9f5"
     palette.base: dark ? "#181c1a" : "#f0efe9"
     palette.text: dark ? "#f1f2ed" : "#202923"
-    palette.windowText: palette.text
-    palette.buttonText: palette.text
-    palette.button: palette.window
+    palette.windowText: dark ? "#f1f2ed" : "#202923"
+    palette.buttonText: dark ? "#f1f2ed" : "#202923"
+    palette.button: dark ? "#202421" : "#faf9f5"
     palette.placeholderText: dark ? "#adb6b0" : "#606b64"
     palette.mid: dark ? "#3a403c" : "#dedfd7"
     palette.midlight: dark ? "#343c37" : "#e6e8e0"
@@ -33,6 +34,7 @@ ApplicationWindow {
     palette.highlightedText: dark ? "#10271d" : "white"
     palette.alternateBase: dark ? "#294638" : "#dce9df"
     color: palette.window
+    function restoreShelf() { shelf.scrollPosition = shelf.savedScroll }
     function notify(text) {
         notice.text = text
         toast.open()
@@ -45,7 +47,28 @@ ApplicationWindow {
     Shelf {
         id: shelf
         anchors.fill: parent
-        onRead: (book) => root.notify(book.title)
+        visible: !reading.active
+        property real savedScroll
+        onRead: book => {
+            savedScroll = scrollPosition
+            reading.active = true
+            if (!reading.item.openBook(book)) reading.active = false
+        }
+    }
+    Connections {
+        target: reader
+        function onError(text) { root.notify(text) }
+    }
+    Loader {
+        id: reading
+        anchors.fill: parent
+        active: false
+        sourceComponent: ReaderView {
+            onLeave: {
+                reading.active = false
+                Qt.callLater(root.restoreShelf)
+            }
+        }
     }
     Popup {
         id: toast

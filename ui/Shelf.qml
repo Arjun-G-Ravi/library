@@ -6,6 +6,7 @@ import QtQuick.Dialogs as Files
 Item {
     id: shelfView
     signal read(var book)
+    property alias scrollPosition: grid.contentY
     property string section: "All Books"
     property string group: ""
     property string order: "added"
@@ -213,7 +214,7 @@ Item {
             Label {
                 text: group || section; textFormat: Text.PlainText
                 font.family: "Liberation Serif"; font.pixelSize: 32; font.bold: true
-                elide: Text.ElideRight; Layout.maximumWidth: parent.width * 0.55
+                elide: Text.ElideRight; Layout.maximumWidth: shelfView.width * 0.45
             }
             Label { text: catalog.count; color: palette.placeholderText; Layout.leftMargin: 6; visible: catalog.count > 0 }
             Item { Layout.fillWidth: true }
@@ -246,7 +247,7 @@ Item {
             Repeater {
                 model: ["title","author","progress"]
                 Tool { required property string modelData
-                    Layout.preferredWidth: (parent.width-46) * (modelData==="title"?0.48:modelData==="author"?0.32:0.2)
+                    Layout.preferredWidth: (shelfView.width-(compact ? 0 : sidebar.width)-90) * (modelData==="title"?0.48:modelData==="author"?0.32:0.2)
                     text: sortNames[sorts.indexOf(modelData)] + (order===modelData ? descending ? " ↓":" ↑":"")
                     onClicked: sortBy(modelData) }
             }
@@ -278,7 +279,7 @@ Item {
                     Keys.onReturnPressed: read(book)
                     Keys.onSpacePressed: toggle(book.id)
                     TapHandler { acceptedModifiers: Qt.ControlModifier; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: toggle(tile.book.id) }
-                    TapHandler { acceptedButtons: Qt.RightButton; onTapped: { if(!tile.picked) selection=[tile.book.id]; organize.popup() } }
+                    TapHandler { acceptedButtons: Qt.RightButton; onTapped: { if(!tile.picked) selection=[tile.book.id]; organize.popup(tile,point.position.x,point.position.y) } }
                     background: Rectangle {
                         anchors.fill: parent; anchors.margins: 3
                         color: tile.picked ? palette.alternateBase : tile.hovered ? palette.base : "transparent"
@@ -297,7 +298,7 @@ Item {
                             symbol: tile.picked ? "check" : "more"
                             hint: tile.picked ? "Deselect" : "Book actions"
                             primary: true
-                            onClicked: { if(selection.length) toggle(tile.book.id); else { selection=[tile.book.id]; organize.popup() } }
+                            onClicked: { if(selection.length) toggle(tile.book.id); else { selection=[tile.book.id]; organize.popup(tile,tile.width-32,38) } }
                         }
                     }
                     component Line: Label {
