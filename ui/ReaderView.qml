@@ -25,6 +25,26 @@ FocusScope {
     property int hit: -1
     property var selected: ({})
     property bool ready: false
+    readonly property var chapters: info.outline.filter(item => item.page >= 0 && item.page < pages.length)
+    readonly property var chapterPages: [...new Set(chapters.map(item => item.page))].sort((a,b) => a-b)
+    function chapterAt(index) {
+        let current = -1
+        while(current+1 < chapterPages.length && chapterPages[current+1] <= index) ++current
+        return current
+    }
+    function chapterTitle(index) {
+        const start = chapterPages[chapterAt(index)]
+        return chapters.find(item => item.page === start)?.title || ""
+    }
+    function stepChapter(delta) {
+        const target = chapterPages[chapterAt(page)+delta]
+        if(target !== undefined) jump(target)
+    }
+    function contents() {
+        panel="Contents"
+        chapterQuery.forceActiveFocus()
+        chapterQuery.selectAll()
+    }
     readonly property var colors: ["#ffcc40","#68d098","#66abf4","#f283ae"]
     readonly property bool pinned: reader.bookmarks.some(p=>p.page===page)
     Settings {
@@ -185,6 +205,10 @@ FocusScope {
     }
     Shortcut { sequence: "Ctrl+L"; onActivated: back() }
     Shortcut { sequence: "Ctrl+F"; onActivated: startFind() }
+    Shortcut { sequence: "Ctrl+T"; onActivated: contents() }
+    Shortcut { sequence: "Ctrl+G"; onActivated: { if(full)toggleFull(); pageInput.forceActiveFocus(); pageInput.selectAll() } }
+    Shortcut { sequence: "Ctrl+Down"; onActivated: stepChapter(1) }
+    Shortcut { sequence: "Ctrl+Up"; onActivated: stepChapter(-1) }
     Shortcut { sequence: "Ctrl+B"; onActivated: reader.bookmark(page) }
     Shortcut { sequence: "Ctrl+H"; enabled: !epub && !!selected.quote; onActivated: paintMark(colors[0]) }
     Shortcut { sequence: "Ctrl+C"; enabled: !!selected.quote; onActivated: reader.copy(selected.quote) }
@@ -261,19 +285,27 @@ FocusScope {
                     currentIndex:Math.max(0,model.indexOf(panel))
                     onActivated:panel=currentText
                 }
+                TextField {
+                    id: chapterQuery
+                    visible: panel==="Contents" && chapters.length>0
+                    Layout.fillWidth:true; Layout.leftMargin:10; Layout.rightMargin:10
+                    placeholderText:"Filter chapters"
+                    onAccepted: if(entries.count) { jump(entries.model[0].page); view.forceActiveFocus() }
+                }
                 ListView {
+                    id:entries
                     Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:3
-                    model:panel==="Contents"?info.outline:panel==="Highlights"?reader.highlights:panel==="Bookmarks"?reader.bookmarks:panel==="Thumbnails"?pages.length:0
+                    model:panel==="Contents"?chapters.filter(c=>c.title.toLowerCase().includes(chapterQuery.text.trim().toLowerCase())):panel==="Highlights"?reader.highlights:panel==="Bookmarks"?reader.bookmarks:panel==="Thumbnails"?pages.length:0
                     ScrollBar.vertical:ScrollBar {}
-                    Label {visible:parent.count===0;anchors.centerIn:parent;text:"No "+panel.toLowerCase();color:palette.placeholderText}
+                    Label {visible:parent.count===0;anchors.centerIn:parent;text:panel==="Contents" ? (chapters.length?"No matching chapters":"No chapter outline") : "No "+panel.toLowerCase();color:palette.placeholderText}
                     delegate:ItemDelegate {
                         id:entry
                         required property int index
                         required property var modelData
                         readonly property int targetPage:typeof modelData==="number"?index:modelData.page
                         width:ListView.view.width
-                        height:panel==="Thumbnails"?202:panel==="Highlights"?100:52
-                        highlighted:targetPage===view.page
+                        height:panel==="Thumbnails"?202:panel==="Highlights"?100:panel==="Contents"?76:52
+                        highlighted:targetPage===(panel==="Contents"?chapterPages[chapterAt(view.page)]:view.page)
                         contentItem:Column {
                             spacing:5
                             Image {visible:panel==="Thumbnails";width:parent.width;height:158;sourceSize.width:144
@@ -283,7 +315,7 @@ FocusScope {
                                 wrapMode:Text.Wrap;maximumLineCount:panel==="Highlights"?3:2;elide:Text.ElideRight
                                 leftPadding:(entry.modelData.depth||0)*10
                                 horizontalAlignment:panel==="Thumbnails"?Text.AlignHCenter:Text.AlignLeft}
-                            Label {visible:panel==="Highlights";text:"Page "+(entry.targetPage+1);color:palette.placeholderText}
+                            Label {visible:panel==="Highlights" || panel==="Contents";text:"Page "+(entry.targetPage+1);color:palette.placeholderText;font.pixelSize:12}
                         }
                         onClicked:{
                             if(panel==="Highlights"){
@@ -428,13 +460,41 @@ FocusScope {
                     }
                     onWheel:e=>{
                         if(e.modifiers & Qt.ControlModifier)adjust(e.angleDelta.y>0?1:-1)
+                        else if(!epub && !(e.modifiers & Qt.ShiftModifier) && (e.pixelDelta.y || e.angleDelta.y)) {
+                            const dy=e.pixelDelta.y || e.angleDelta.y/120*24*Qt.styleHints.wheelScrollLines
+                            scroll.cancelFlick()
+                            scroll.contentY=Math.max(0,Math.min(scroll.contentHeight-scroll.height,scroll.contentY-2*dy))
+                            e.accepted=true
+                        }
                         else e.accepted=false
                     }
                 }
             }
         }
         RowLayout {
-            visible:!full; Layout.alignment:Qt.AlignHCenter; Layout.preferredHeight:44
+            visible:!full; Layout.fillWidth:true; Layout.preferredHeight:46
+            Layout.leftMargin:12; Layout.rightMargin:12
+            Tool {visible:!!chapters.length;symbol:"prev";hint:"Previous chapter (Ctrl+Up)";enabled:chapterAt(page)>0;onClicked:stepChapter(-1)}
+            ItemDelegate {
+                visible:!!chapters.length
+                Layout.preferredWidth:Math.min(240,view.width*0.24)
+                contentItem:Label {text:chapterTitle(page) || "Chapters";textFormat:Text.PlainText;elide:Text.ElideRight;color:palette.highlight}
+                onClicked:contents()
+                ToolTip.visible:hovered
+                ToolTip.text:"Find a chapter (Ctrl+T)"
+            }
+            Tool {visible:!!chapters.length;symbol:"next";hint:"Next chapter (Ctrl+Down)";enabled:chapterAt(page)+1<chapterPages.length;onClicked:stepChapter(1)}
+            Slider {
+                id:scrub
+                Layout.fillWidth:true
+                from:0; to:Math.max(1,pages.length-1); stepSize:1
+                enabled:pages.length>1
+                Accessible.name:"Jump to page"
+                Binding on value {value:view.page;when:!scrub.pressed}
+                onMoved:jump(Math.round(value))
+                ToolTip.visible:pressed
+                ToolTip.text:"Page "+(Math.round(value)+1)+"  "+chapterTitle(Math.round(value))
+            }
             Tool {symbol:"prev";hint:"Previous page";enabled:page>0;onClicked:jump(page-1)}
             TextField {id:pageInput;Layout.preferredWidth:64;horizontalAlignment:Text.AlignHCenter;selectByMouse:true
                 validator:IntValidator {bottom:1;top:pages.length}

@@ -8,6 +8,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QStyleHints>
 #include <QtTest>
 #include <zip.h>
 
@@ -85,6 +86,19 @@ class Tests : public QObject {
         auto scroll = w->findChild<QQuickItem *>("readerScroll");
         QVERIFY(scroll);
         QTest::qWait(350);
+        auto wheel = [&](int pixels, int angle) {
+            auto pos = scroll->mapToScene({120, 120});
+            QWheelEvent event(pos, w->mapToGlobal(pos), {0, pixels}, {0, angle}, Qt::NoButton,
+                              Qt::NoModifier, Qt::NoScrollPhase, false);
+            QGuiApplication::sendEvent(w, &event);
+        };
+        wheel(0, -120);
+        QTRY_COMPARE_WITH_TIMEOUT(scroll->property("contentY").toInt(),
+                                  48 * QGuiApplication::styleHints()->wheelScrollLines(), 500);
+        scroll->setProperty("contentY", 0);
+        wheel(-35, 0);
+        QCOMPARE(scroll->property("contentY").toInt(), 70);
+        scroll->setProperty("contentY", 0);
         auto point = [&](int x) {
             return scroll
                 ->mapToScene({24 + x * (scroll->width() - 48) / 595,
