@@ -9,8 +9,19 @@ Item {
         anchors.bottom: parent.bottom
         width: picture.status === Image.Ready ? picture.paintedWidth : Math.min(parent.width,parent.height*0.7)
         height: picture.status === Image.Ready ? picture.paintedHeight : parent.height
-        color: "#304f43"
+        color: {
+            const tones = ["#304f43","#774037","#374660","#60485a","#69543a","#265660"]
+            const title = cover.book.title
+            let sum = 0
+            for (let i=0; i<title.length; i++) sum += title.charCodeAt(i)
+            return tones[sum % tones.length]
+        }
         clip: true
+        Rectangle {
+            anchors.fill: parent; anchors.margins: 9
+            color: "transparent"; border.color: "#75eacd9e"
+            visible: picture.status !== Image.Ready && parent.width > 80
+        }
         Column {
             visible: picture.status !== Image.Ready
             anchors.centerIn: parent
@@ -28,7 +39,19 @@ Item {
                 maximumLineCount: 4
                 elide: Text.ElideRight
             }
-            Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: parent.width*0.4; height: 1; color: "#ebc889" }
+            Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: parent.width*0.35; height: 1; color: "#ebc889" }
+            Label {
+                visible: width > 75 && !!text
+                width: parent.width
+                text: cover.book.author || ""
+                textFormat: Text.PlainText
+                font.pixelSize: Math.max(11,width/11)
+                color: "#f9e7c8"
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+                maximumLineCount: 2
+                elide: Text.ElideRight
+            }
         }
         Image {
             id: picture

@@ -241,15 +241,24 @@ Item {
             Tool { text: "Organize"; symbol: "folder"; onClicked: organize.popup(this,0,height) }
             Tool { text: "Remove"; symbol: "trash"; onClicked: removeDialog.open() }
         }
-        RowLayout {
+        Row {
             visible: prefs.listMode && !quotes && catalog.count
-            Layout.fillWidth: true; Layout.leftMargin: 22; Layout.rightMargin: 22; spacing: 0
+            Layout.fillWidth: true; Layout.leftMargin: 73; Layout.rightMargin: 27
             Repeater {
                 model: ["title","author","progress"]
-                Tool { required property string modelData
-                    Layout.preferredWidth: (shelfView.width-(compact ? 0 : sidebar.width)-90) * (modelData==="title"?0.48:modelData==="author"?0.32:0.2)
-                    text: sortNames[sorts.indexOf(modelData)] + (order===modelData ? descending ? " ↓":" ↑":"")
-                    onClicked: sortBy(modelData) }
+                ItemDelegate {
+                    required property string modelData
+                    width: parent.width * (modelData==="title"?0.48:modelData==="author"?0.32:0.2)
+                    height: 34
+                    leftPadding: modelData==="title" ? 14 : 0
+                    contentItem: Label {
+                        color: palette.placeholderText
+                        font.weight: Font.DemiBold
+                        text: sortNames[sorts.indexOf(parent.modelData)] + (order===parent.modelData ? descending ? " ↓":" ↑":"")
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    onClicked: sortBy(modelData)
+                }
             }
         }
         Item {
@@ -266,6 +275,7 @@ Item {
                 ScrollBar.vertical: ScrollBar {}
                 delegate: ItemDelegate {
                     id: tile
+                    Rectangle { visible: rows; height: 1; color: palette.mid; width: parent.width-16; x:8 }
                     required property var book
                     required property int index
                     width: grid.cellWidth; height: grid.cellHeight
