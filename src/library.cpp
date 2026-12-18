@@ -7,7 +7,9 @@
 #include <QSqlError>
 #include <QTemporaryFile>
 #include <QUuid>
+#include <QXmlStreamReader>
 #include <QtConcurrentRun>
+#include <zip.h>
 
 static QString uid() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 static void check(bool ok, QSqlError error) {
@@ -220,6 +222,68 @@ void Library::commitImport(const QString &file, QString hash, QString format, QV
         throw;
     }
 }
+// The EPUB package may declare a cover outside the spine and publication
+// metadata that MuPDF doesn't expose through the document-info API.
+static QImage epubCover(const QString &path, QVariantMap &metadata) {
+    std::unique_ptr<zip_t, decltype(&zip_discard)> archive(
+        zip_open(QFile::encodeName(path), ZIP_RDONLY, nullptr), zip_discard);
+    if (!archive)
+        return {};
+    auto read = [&](QString entry, zip_uint64_t limit) {
+        auto name = entry.toUtf8();
+        zip_stat_t stat{};
+        if (zip_stat(archive.get(), name, 0, &stat) != 0 || stat.size > limit)
+            return QByteArray();
+        std::unique_ptr<zip_file_t, decltype(&zip_fclose)> file(zip_fopen(archive.get(), name, 0),
+                                                                zip_fclose);
+        if (!file)
+            return QByteArray();
+        QByteArray data(stat.size, Qt::Uninitialized);
+        if (zip_fread(file.get(), data.data(), stat.size) != data.size())
+            return QByteArray();
+        return data;
+    };
+    QXmlStreamReader container(read("META-INF/container.xml", 1024 * 1024));
+    QString opf;
+    while (!container.atEnd()) {
+        if (container.readNext() == QXmlStreamReader::StartElement &&
+            container.name() == u"rootfile") {
+            opf = container.attributes().value("full-path").toString();
+            break;
+        }
+    }
+    if (opf.isEmpty())
+        return {};
+    QXmlStreamReader package(read(opf, 8 * 1024 * 1024));
+    QString cover;
+    QHash<QString, QString> images;
+    while (!package.atEnd()) {
+        if (package.readNext() != QXmlStreamReader::StartElement)
+            continue;
+        auto attr = package.attributes();
+        if (package.name() == u"meta" && attr.value("name") == u"cover")
+            cover = attr.value("content").toString();
+        if (package.name() == u"item") {
+            auto id = attr.value("id").toString();
+            images[id] = attr.value("href").toString();
+            if (attr.value("properties").toString().split(' ').contains("cover-image"))
+                cover = id;
+        }
+        if (package.name() == u"publisher")
+            metadata["publisher"] = package.readElementText().simplified();
+        if (package.name() == u"date") {
+            auto year = package.readElementText().trimmed().left(4);
+            if (year.toInt() > 0)
+                metadata["year"] = year;
+        }
+    }
+    if (cover.isEmpty() || !images.contains(cover))
+        return {};
+    auto entry = QDir::cleanPath(QFileInfo(opf).path() + "/" +
+                                 QUrl::fromPercentEncoding(images[cover].toUtf8()));
+    return QImage::fromData(read(entry, 32 * 1024 * 1024));
+}
+
 void Library::importFiles(const QList<QUrl> &urls) {
     if (busy || urls.isEmpty())
         return;
@@ -267,7 +331,7 @@ void Library::importFiles(const QList<QUrl> &urls) {
                 auto meta = doc.metadata();
                 if (meta["title"].toString().isEmpty())
                     meta["title"] = QFileInfo(path).completeBaseName();
-                auto image = doc.render(0, 460);
+                auto image = doc.epub ? epubCover(temp->fileName(), meta) : doc.render(0, 460);
                 temp->moveToThread(thread());
                 QMetaObject::invokeMethod(this, [this, temp, digest, fmt, meta, image, path] {
                     try {

@@ -27,12 +27,18 @@ static void makePdf(const QString &path, QString title = "The Forest") {
 static void makeEpub(const QString &path) {
     auto archive = zip_open(QFile::encodeName(path), ZIP_CREATE | ZIP_TRUNCATE, nullptr);
     QVERIFY(archive);
+    QImage art(80, 120, QImage::Format_RGB32);
+    art.fill(Qt::darkBlue);
+    QBuffer png;
+    png.open(QIODevice::WriteOnly);
+    QVERIFY(art.save(&png, "PNG"));
     const QMap<QByteArray, QByteArray> files = {
         {"mimetype", "application/epub+zip"},
+        {"images/art.png", png.data()},
         {"META-INF/container.xml",
          R"(<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>)"},
         {"book.opf",
-         R"(<package version="2.0" xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Night Sky</dc:title><dc:creator>Ada Gray</dc:creator></metadata><manifest><item id="ch" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="ch"/></spine></package>)"},
+         R"(<package version="2.0" xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Night Sky</dc:title><dc:creator>Ada Gray</dc:creator><dc:publisher>Blue Press</dc:publisher><dc:date>2020-09-01</dc:date><meta name="cover" content="art"/></metadata><manifest><item id="art" href="images/art.png" media-type="image/png"/><item id="ch" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="ch"/></spine></package>)"},
         {"chapter.xhtml",
          QByteArray("<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><h1>Night Sky</h1>") +
              QByteArray("<p>Clouds gave way to the stars above.</p>").repeated(120) +
@@ -187,6 +193,11 @@ class Tests : public QObject {
             qInfo() << report.first();
             QCOMPARE(db.total(), 2);
             QCOMPARE(QDir(root + "/books").entryList(QDir::Files).size(), 2);
+            db.filter("All Books", "", "Blue Press", "added", false);
+            QCOMPARE(db.rowCount(), 1);
+            auto sky = db.data(db.index(0), Qt::UserRole).toMap();
+            QCOMPARE(sky["year"].toString(), "2020");
+            QVERIFY(!sky["cover"].toString().isEmpty());
             db.filter("All Books", "", "forest", "title", false);
             QCOMPARE(db.rowCount(), 1);
             id = db.data(db.index(0), Qt::UserRole).toMap()["id"].toString();
