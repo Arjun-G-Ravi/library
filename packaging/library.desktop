@@ -5,4 +5,4 @@ Type=Application
 Exec=library
 Icon=library
 Terminal=false
-Categories=Office;Viewer;Literature;
+Categories=Office;Viewer;
