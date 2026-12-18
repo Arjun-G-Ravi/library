@@ -10,6 +10,7 @@ class Library : public QAbstractListModel {
     Q_PROPERTY(QStringList collections READ collections NOTIFY changed)
     Q_PROPERTY(QStringList tags READ tags NOTIFY changed)
     Q_PROPERTY(QStringList authors READ authors NOTIFY changed)
+    Q_PROPERTY(QStringList categories READ categories NOTIFY changed)
     Q_PROPERTY(int total READ total NOTIFY changed)
     Q_PROPERTY(int count READ rowCount NOTIFY changed)
     Q_PROPERTY(bool importing MEMBER busy NOTIFY busyChanged)
@@ -24,6 +25,8 @@ class Library : public QAbstractListModel {
     QStringList collections() const { return shelves; }
     QStringList tags() const { return keywords; }
     QStringList authors() const { return writers; }
+    QStringList categories() const { return categoryNames; }
+    Q_INVOKABLE QVariantList shelfRows(int columns) const;
     int total() const { return books.size(); }
     Q_INVOKABLE void importFiles(const QList<QUrl> &urls);
     Q_INVOKABLE void filter(QString section, QString group, QString search, QString sort,
@@ -49,9 +52,9 @@ class Library : public QAbstractListModel {
     QString root;
     QSqlDatabase db;
     QList<QVariantMap> books, visible, quotes;
-    QStringList shelves, keywords, writers;
-    QString section = "All Books", group, search, sort = "added";
-    bool descending = true, busy = false;
+    QStringList shelves, keywords, writers, categoryNames;
+    QString section = "All Books", group, search, sort = "category";
+    bool descending = false, busy = false;
     QFuture<void> importJob;
     int added = 0, duplicates = 0;
     QStringList failures;

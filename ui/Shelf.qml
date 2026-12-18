@@ -9,22 +9,26 @@ Item {
     property alias scrollPosition: grid.contentY
     property string section: "All Books"
     property string group: ""
-    property string order: "added"
-    property bool descending: true
+    property string order: "category"
+    property bool descending: false
     property var selection: []
     property var chosen: ({})
     property bool compact: width < 860
     property bool drawerOpen: false
     readonly property bool quotes: section === "Highlights"
     readonly property bool rows: prefs.listMode || quotes
-    readonly property var sorts: ["title","author","added","opened","progress"]
-    readonly property var sortNames: ["Title","Author","Date added","Last opened","Progress"]
+    readonly property var sorts: ["title","author","added","opened","progress","category"]
+    readonly property var sortNames: ["Title","Author","Date added","Last opened","Progress","Category"]
     function updateView() {
         selection = []
         catalog.filter(section,group,search.text,order,descending)
         grid.positionViewAtBeginning()
     }
     function navigate(name, value) {
+        if (name !== section && (name === "All Books" || order === "category")) {
+            order = name === "All Books" ? "category" : "added"
+            descending = order === "added"
+        }
         section = name
         group = value || ""
         search.clear()
@@ -32,7 +36,7 @@ Item {
         updateView()
     }
     function sortBy(key) {
-        descending = order === key ? !descending : !["title","author"].includes(key)
+        descending = order === key ? !descending : !["title","author","category"].includes(key)
         order = key
         updateView()
     }
@@ -50,6 +54,7 @@ Item {
         publisher.text = book.publisher || ""
         year.text = book.year || ""
         tags.text = book.tags.join(", ")
+        categoryField.text = book.category || ""
         editor.open()
     }
     function editShelf(oldName) {
@@ -63,6 +68,11 @@ Item {
     Shortcut { sequence: "Ctrl+F"; enabled: shelfView.visible; onActivated: { search.forceActiveFocus(); search.selectAll() } }
     Shortcut { sequence: "Escape"; enabled: shelfView.visible && (selection.length || drawerOpen || search.text)
         onActivated: { selection = []; drawerOpen = false; search.clear() } }
+    component Line: Label {
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        width: parent.width
+    }
     component Nav: ItemDelegate {
         id: nav
         property string iconName
@@ -226,7 +236,7 @@ Item {
                 Menu {
                     id: sortMenu
                     Repeater {
-                        model: sortNames
+                        model: section === "All Books" ? sortNames : sortNames.slice(0,5)
                         MenuItem { required property string modelData; required property int index; text: modelData; onTriggered: sortBy(sorts[index]) }
                     }
                 }
@@ -263,85 +273,113 @@ Item {
         }
         Item {
             Layout.fillWidth: true; Layout.fillHeight: true
-            GridView {
+            ListView {
                 id: grid
                 objectName: "books"
                 anchors.fill: parent; anchors.leftMargin: 18; anchors.rightMargin: 18
-                cellWidth: rows ? width : width/Math.max(2,Math.floor(width/170))
-                cellHeight: quotes ? 106 : rows ? 80 : Math.round(cellWidth*1.32)+82
+                readonly property int columns: rows ? 1 : Math.max(2,Math.floor(width/170))
+                readonly property real cellWidth: width/columns
+                readonly property real cellHeight: quotes ? 106 : rows ? 80 : Math.round(cellWidth*1.32)+82
                 clip: true; boundsBehavior: Flickable.StopAtBounds
-                model: catalog
+                function rebuild() { model=catalog.shelfRows(columns) }
+                Component.onCompleted: rebuild()
+                onColumnsChanged: rebuild()
+                Connections { target: catalog; function onChanged() { grid.rebuild() } }
                 keyNavigationEnabled: true
                 ScrollBar.vertical: ScrollBar {}
-                delegate: ItemDelegate {
-                    id: tile
-                    Rectangle { visible: rows; height: 1; color: palette.mid; width: parent.width-16; x:8 }
-                    required property var book
+                delegate: Column {
+                    id: line
+                    required property var modelData
                     required property int index
-                    width: grid.cellWidth; height: grid.cellHeight
-                    readonly property bool picked: selection.includes(book.id)
-                    Accessible.name: book.title
-                    padding: 0
-                    onClicked: {
-                        if(selection.length) toggle(book.id)
-                        else read(book)
-                    }
-                    Keys.onReturnPressed: read(book)
-                    Keys.onSpacePressed: toggle(book.id)
-                    TapHandler { acceptedModifiers: Qt.ControlModifier; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: toggle(tile.book.id) }
-                    TapHandler { acceptedButtons: Qt.RightButton; onTapped: { if(!tile.picked) selection=[tile.book.id]; organize.popup(tile,point.position.x,point.position.y) } }
-                    background: Rectangle {
-                        anchors.fill: parent; anchors.margins: 3
-                        color: tile.picked ? palette.alternateBase : tile.hovered ? palette.base : "transparent"
-                        radius: 7
-                        border.color: tile.visualFocus || (grid.activeFocus && tile.GridView.isCurrentItem) ? palette.highlight : "transparent"
-                    }
-                    contentItem: Item {
-                        Loader {
-                            anchors.fill: parent; anchors.margins: rows ? 9 : 15
-                            sourceComponent: quotes ? quoteItem : rows ? rowItem : gridItem
-                        }
-                        Tool {
-                            visible: !quotes && (tile.hovered || tile.picked || selection.length || hovered)
-                            anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
-                            implicitWidth: 30; implicitHeight: 30
-                            symbol: tile.picked ? "check" : "more"
-                            hint: tile.picked ? "Deselect" : "Book actions"
-                            primary: true
-                            onClicked: { if(selection.length) toggle(tile.book.id); else { selection=[tile.book.id]; organize.popup(tile,tile.width-32,38) } }
-                        }
-                    }
-                    component Line: Label {
-                        textFormat: Text.PlainText
-                        elide: Text.ElideRight
+                    width: grid.width
+                    RowLayout {
                         width: parent.width
+                        visible: !!line.modelData.heading
+                        height: 44
+                        spacing: 12
+                        Label { text: line.modelData.heading; textFormat: Text.PlainText
+                            font.pixelSize: 18; font.weight: Font.DemiBold; elide: Text.ElideRight
+                            Layout.leftMargin: 14; Layout.maximumWidth: grid.width-95 }
+                        Label { text: line.modelData.count; color: palette.placeholderText; font.pixelSize: 13 }
+                        Rectangle { Layout.fillWidth: true; Layout.rightMargin: 14; height: 1; color: palette.mid }
                     }
-                    Component {
-                        id: gridItem
-                        Column {
-                            spacing: 5
-                            Cover { width: parent.width; height: parent.height-54; book: tile.book }
-                            Line { text: tile.book.title; font.pixelSize: 15; font.weight: Font.DemiBold; topPadding: 4 }
-                            Line { text: tile.book.author || "Unknown author"; color: palette.placeholderText; font.pixelSize: 13 }
+                    Row {
+                        Repeater {
+                            model: line.modelData.items
+                            BookTile {
+                                required property var modelData
+                                book: modelData
+                                focus: index===0
+                                KeyNavigation.right: parent.children[index+1] || null
+                                KeyNavigation.left: index>0 ? parent.children[index-1] : null
+                            }
                         }
                     }
-                    Component {
-                        id: rowItem
-                        Row {
-                            Cover { width: 46; height: parent.height; book: tile.book }
-                            Line { anchors.verticalCenter: parent.verticalCenter; width: (parent.width-46)*0.48; leftPadding: 14; text: tile.book.title; font.weight: Font.DemiBold }
-                            Line { anchors.verticalCenter: parent.verticalCenter; width: (parent.width-46)*0.32; text: tile.book.author || "Unknown author" }
-                            Line { anchors.verticalCenter: parent.verticalCenter; width: (parent.width-46)*0.2; text: tile.book.status === "Reading" ? Math.round(tile.book.progress*100)+"%" : tile.book.status; color: palette.placeholderText }
-                        }
+                }
+            }
+            component BookTile: ItemDelegate {
+                id: tile
+                Rectangle { visible: rows; height: 1; color: palette.mid; width: parent.width-16; x:8 }
+                required property var book
+                required property int index
+                width: grid.cellWidth; height: grid.cellHeight
+                readonly property bool picked: selection.includes(book.id)
+                Accessible.name: book.title
+                padding: 0
+                onClicked: {
+                    if(selection.length) toggle(book.id)
+                    else read(book)
+                }
+                Keys.onReturnPressed: read(book)
+                Keys.onSpacePressed: toggle(book.id)
+                TapHandler { acceptedModifiers: Qt.ControlModifier; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: toggle(tile.book.id) }
+                TapHandler { acceptedButtons: Qt.RightButton; onTapped: { if(!tile.picked) selection=[tile.book.id]; organize.popup(tile,point.position.x,point.position.y) } }
+                background: Rectangle {
+                    anchors.fill: parent; anchors.margins: 3
+                    color: tile.picked ? palette.alternateBase : tile.hovered ? palette.base : "transparent"
+                    radius: 7
+                    border.color: tile.visualFocus || (grid.activeFocus && tile.activeFocus) ? palette.highlight : "transparent"
+                }
+                contentItem: Item {
+                    Loader {
+                        anchors.fill: parent; anchors.margins: rows ? 9 : 15
+                        sourceComponent: quotes ? quoteItem : rows ? rowItem : gridItem
                     }
-                    Component {
-                        id: quoteItem
-                        Column {
-                            spacing: 9
-                            Line { text: tile.book.quote; font.family: "Liberation Serif"; font.pixelSize: 19; maximumLineCount: 2; wrapMode: Text.Wrap }
-                            Line { text: tile.book.title+"    ·    Page "+(tile.book.page+1); color: palette.placeholderText; leftPadding: 16
-                                Rectangle { width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: tile.book.color } }
-                        }
+                    Tool {
+                        visible: !quotes && (tile.hovered || tile.picked || selection.length || hovered)
+                        anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
+                        implicitWidth: 30; implicitHeight: 30
+                        symbol: tile.picked ? "check" : "more"
+                        hint: tile.picked ? "Deselect" : "Book actions"
+                        primary: true
+                        onClicked: { if(selection.length) toggle(tile.book.id); else { selection=[tile.book.id]; organize.popup(tile,tile.width-32,38) } }
+                    }
+                }
+                Component {
+                    id: gridItem
+                    Column {
+                        spacing: 5
+                        Cover { width: parent.width; height: parent.height-54; book: tile.book }
+                        Line { text: tile.book.title; font.pixelSize: 15; font.weight: Font.DemiBold; topPadding: 4 }
+                        Line { text: tile.book.author || "Unknown author"; color: palette.placeholderText; font.pixelSize: 13 }
+                    }
+                }
+                Component {
+                    id: rowItem
+                    Row {
+                        Cover { width: 46; height: parent.height; book: tile.book }
+                        Line { anchors.verticalCenter: parent.verticalCenter; width: (parent.width-46)*0.48; leftPadding: 14; text: tile.book.title; font.weight: Font.DemiBold }
+                        Line { anchors.verticalCenter: parent.verticalCenter; width: (parent.width-46)*0.32; text: tile.book.author || "Unknown author" }
+                        Line { anchors.verticalCenter: parent.verticalCenter; width: (parent.width-46)*0.2; text: tile.book.status === "Reading" ? Math.round(tile.book.progress*100)+"%" : tile.book.status; color: palette.placeholderText }
+                    }
+                }
+                Component {
+                    id: quoteItem
+                    Column {
+                        spacing: 9
+                        Line { text: tile.book.quote; font.family: "Liberation Serif"; font.pixelSize: 19; maximumLineCount: 2; wrapMode: Text.Wrap }
+                        Line { text: tile.book.title+"    ·    Page "+(tile.book.page+1); color: palette.placeholderText; leftPadding: 16
+                            Rectangle { width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: tile.book.color } }
                     }
                 }
             }
@@ -383,6 +421,11 @@ Item {
     Menu {
         id: organize
         MenuItem { text: "Edit book…"; visible: selection.length===1; height: visible?implicitHeight:0; onTriggered: details(catalog.lookup(selection[0])) }
+        MenuItem { text: "Set category…"; onTriggered: {
+            bulkCategory.editText = selection.length === 1 ? catalog.lookup(selection[0]).category : ""
+            categoryDialog.open()
+            bulkCategory.forceActiveFocus()
+        } }
         MenuItem { text: "Add tags…"; onTriggered: { moreTags.clear(); tagDialog.open() } }
         Menu {
             title: "Add to collection"
@@ -441,6 +484,23 @@ Item {
         onAccepted: change({addTags:moreTags.text.split(",")})
     }
     Sheet {
+        id: categoryDialog
+        title: "Set category"
+        contentItem: ColumnLayout {
+            ComboBox {
+                id: bulkCategory
+                Layout.fillWidth: true
+                editable: true
+                model: catalog.categories
+                currentIndex: -1
+                palette.highlightedText: root.palette.text
+                onActivated: editText = currentText
+            }
+            Label { text: "Choose a category, type a new one or clear to unassign."; color: palette.placeholderText }
+        }
+        onAccepted: change({category:bulkCategory.editText.trim()})
+    }
+    Sheet {
         id: editor
         title: "Edit book"
         contentItem: GridLayout {
@@ -453,6 +513,8 @@ Item {
             TextField { id: publisher; Layout.fillWidth: true }
             Label { text: "Year" }
             TextField { id: year; Layout.fillWidth: true }
+            Label { text: "Category" }
+            TextField { id: categoryField; Layout.fillWidth: true; placeholderText: "Uncategorized" }
             Label { text: "Tags" }
             TextField { id: tags; Layout.fillWidth: true; placeholderText: "Comma-separated tags" }
             Label { text: "Collections" }
@@ -461,7 +523,7 @@ Item {
         }
         onAccepted: {
             catalog.edit([chosen.id],{title:titleField.text.trim() || chosen.title,author:authorField.text.trim(),
-                         publisher:publisher.text.trim(),year:year.text.trim(),tags:tags.text.split(",")})
+                         category:categoryField.text.trim(),publisher:publisher.text.trim(),year:year.text.trim(),tags:tags.text.split(",")})
             selection=[]
         }
     }

@@ -5,6 +5,7 @@
 #include <QImageReader>
 #include <QSaveFile>
 #include <QSqlError>
+#include <QSqlRecord>
 #include <QTemporaryFile>
 #include <QUuid>
 #include <QXmlStreamReader>
@@ -40,6 +41,8 @@ Library::Library(const QString &root, QObject *parent)
           "TEXT,author TEXT,publisher TEXT,year TEXT,"
           "added INTEGER,opened INTEGER DEFAULT 0,status TEXT DEFAULT 'Unread',favorite INTEGER "
           "DEFAULT 0,progress REAL DEFAULT 0,position TEXT)");
+    if (!db.record("books").contains("category"))
+        query("ALTER TABLE books ADD COLUMN category TEXT NOT NULL DEFAULT ''");
     query("CREATE TABLE IF NOT EXISTS collections(name TEXT PRIMARY KEY COLLATE NOCASE)");
     query("CREATE TABLE IF NOT EXISTS memberships(book REFERENCES books ON DELETE CASCADE,name "
           "TEXT COLLATE NOCASE REFERENCES collections ON DELETE CASCADE ON UPDATE CASCADE,PRIMARY "
@@ -97,6 +100,7 @@ void Library::refresh() {
     shelves.clear();
     keywords.clear();
     writers.clear();
+    categoryNames.clear();
     QHash<QString, QStringList> members, tags;
     auto q = query("SELECT name FROM collections ORDER BY name");
     while (q.next())
@@ -117,7 +121,7 @@ void Library::refresh() {
         QString id = q.value("id").toString(), author = q.value("author").toString();
         QVariantMap b;
         for (auto key : {"id", "title", "author", "publisher", "year", "format", "status",
-                         "favorite", "progress", "added", "opened"})
+                         "category", "favorite", "progress", "added", "opened"})
             b[key] = q.value(key);
         b["collections"] = members.value(id);
         b["tags"] = tags.value(id);
@@ -125,10 +129,14 @@ void Library::refresh() {
         b["cover"] = QFile::exists(cover) ? QUrl::fromLocalFile(cover).toString() : QString();
         if (!author.isEmpty() && !writers.contains(author))
             writers << author;
+        auto category = b["category"].toString();
+        if (!category.isEmpty() && !categoryNames.contains(category, Qt::CaseInsensitive))
+            categoryNames << category;
         rows[id] = books.size();
         books << b;
     }
     writers.sort(Qt::CaseInsensitive);
+    categoryNames.sort(Qt::CaseInsensitive);
     QHash<QString, QStringList> passages;
     q = query("SELECT * FROM highlights ORDER BY id DESC");
     while (q.next()) {
@@ -171,8 +179,8 @@ void Library::applyFilter() {
             continue;
         if (!search.isEmpty()) {
             QStringList fields = b["tags"].toStringList() + b["collections"].toStringList();
-            for (auto key :
-                 {"title", "author", "publisher", "year", "format", "status", "quote", "passages"})
+            for (auto key : {"title", "author", "publisher", "year", "category", "format", "status",
+                             "quote", "passages"})
                 fields << b[key].toString();
             if (!fields.join("\n").contains(search, Qt::CaseInsensitive))
                 continue;
@@ -182,6 +190,16 @@ void Library::applyFilter() {
     if (section != "Highlights")
         std::sort(visible.begin(), visible.end(), [this](const auto &a, const auto &b) {
             auto left = a[sort], right = b[sort];
+            if (sort == "category") {
+                auto l = left.toString().toCaseFolded(), r = right.toString().toCaseFolded();
+                if (l.isEmpty() != r.isEmpty())
+                    return !l.isEmpty();
+                int cmp = QString::localeAwareCompare(l, r);
+                if (cmp)
+                    return descending ? cmp > 0 : cmp < 0;
+                return QString::localeAwareCompare(a["title"].toString().toCaseFolded(),
+                                                   b["title"].toString().toCaseFolded()) < 0;
+            }
             int cmp =
                 (sort == "title" || sort == "author")
                     ? QString::localeAwareCompare(left.toString().toLower(),
@@ -193,6 +211,30 @@ void Library::applyFilter() {
         });
     endResetModel();
     emit changed();
+}
+
+QVariantList Library::shelfRows(int columns) const {
+    QVariantList result;
+    const bool grouped = sort == "category" && section == "All Books";
+    for (int i = 0; i < visible.size();) {
+        const QString category = visible.at(i)["category"].toString();
+        int end = i + 1;
+        while (end < visible.size() &&
+               (!grouped ||
+                category.compare(visible.at(end)["category"].toString(), Qt::CaseInsensitive) == 0))
+            ++end;
+        const int count = end - i;
+        QString heading =
+            grouped ? (category.isEmpty() ? tr("Uncategorized") : category) : QString();
+        while (i < end) {
+            QVariantList items;
+            while (i < end && items.size() < qMax(1, columns))
+                items << visible.at(i++);
+            result << QVariantMap{{"heading", heading}, {"count", count}, {"items", items}};
+            heading.clear();
+        }
+    }
+    return result;
 }
 
 static void saveCover(QString path, QImage image) {
@@ -369,7 +411,8 @@ void Library::importFiles(const QList<QUrl> &urls) {
 void Library::edit(QStringList ids, QVariantMap changes) {
     transact([&] {
         for (auto &id : ids) {
-            for (auto key : {"title", "author", "publisher", "year", "favorite", "status"})
+            for (auto key :
+                 {"title", "author", "publisher", "year", "favorite", "status", "category"})
                 if (changes.contains(key))
                     query(QString("UPDATE books SET %1=? WHERE id=?").arg(key), {changes[key], id});
             for (QString key :

@@ -79,7 +79,7 @@ class Tests : public QObject {
         auto grid = w->findChild<QQuickItem *>("books");
         QVERIFY(grid);
         db.filter("All Books", "", "forest", "title", false);
-        QTRY_COMPARE(grid->property("count").toInt(), 22);
+        QTRY_COMPARE(db.rowCount(), 22);
         QTest::qWait(250);
         grid->setProperty("contentY", 120);
         QTest::mouseClick(w, Qt::LeftButton, {}, grid->mapToScene({80, 90}).toPoint());
@@ -193,6 +193,27 @@ class Tests : public QObject {
         QVERIFY(larger.position(page)["character"].toInt() <= pos["character"].toInt());
         QVERIFY(larger.position(page + 1)["character"].toInt() > pos["character"].toInt());
         QVERIFY(larger.render(0, 420).pixelColor(0, 0).lightness() < 60);
+    }
+    void categories() {
+        QTemporaryDir temp;
+        Library db(temp.path());
+        for (int i = 1; i <= 5; ++i)
+            db.query("INSERT INTO books(id,title) VALUES(?,?)",
+                     {QString::number(i), QString::number(6 - i)});
+        db.edit({"1", "2", "3"}, {{"category", "History"}});
+        db.edit({"4"}, {{"category", "Art"}});
+        auto rows = db.shelfRows(2);
+        QCOMPARE(rows.size(), 4);
+        QCOMPARE(rows[0].toMap()["heading"].toString(), "Art");
+        QCOMPARE(rows[1].toMap()["heading"].toString(), "History");
+        QCOMPARE(rows[1].toMap()["count"].toInt(), 3);
+        QCOMPARE(rows[1].toMap()["items"].toList().first().toMap()["title"].toString(), "3");
+        QVERIFY(rows[2].toMap()["heading"].toString().isEmpty());
+        QCOMPARE(rows[3].toMap()["heading"].toString(), "Uncategorized");
+        db.filter("All Books", "", "history", "category", false);
+        QCOMPARE(db.rowCount(), 3);
+        db.filter("All Books", "", "", "title", false);
+        QVERIFY(db.shelfRows(1).first().toMap()["heading"].toString().isEmpty());
     }
     void folderImport() {
         QTemporaryDir temp;
