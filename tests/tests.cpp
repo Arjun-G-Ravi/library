@@ -1,5 +1,6 @@
 #include "document.h"
 #include "library.h"
+#include "reader.h"
 #include <QPainter>
 #include <QPdfWriter>
 #include <QtTest>
@@ -41,6 +42,65 @@ static void makeEpub(const QString &path) {
 class Tests : public QObject {
     Q_OBJECT
   private slots:
+    void reading() {
+        QTemporaryDir temp;
+        QString pdf = temp.filePath("book.pdf"), root = temp.filePath("managed");
+        makePdf(pdf);
+        QString id;
+        {
+            Library db(root);
+            QSignalSpy report(&db, &Library::message);
+            db.importFiles({QUrl::fromLocalFile(pdf)});
+            QTRY_VERIFY(!report.isEmpty());
+            id = db.data(db.index(0), Qt::UserRole).toMap()["id"].toString();
+            Reader reader(db);
+            auto info = reader.open(id, {});
+            QCOMPARE(info["sizes"].toList().size(), 3);
+            auto selected = reader.select(0, {45, 75}, 1, {440, 119});
+            QVERIFY(selected["quote"].toString().contains("quiet passage"));
+            QCOMPARE(selected["segments"].toList().size(), 2);
+            reader.highlight(selected, "#ffcc00");
+            reader.save(1, 0.35);
+            reader.bookmark(2);
+            QSignalSpy results(&reader, &Reader::results);
+            reader.find("quiet");
+            QTRY_VERIFY(!results.isEmpty());
+            QCOMPARE(results.first().first().toList().size(), 3);
+            reader.close();
+        }
+        Library db(root);
+        db.filter("Highlights", "", "quiet", "added", true);
+        QCOMPARE(db.rowCount(), 1);
+        Reader reader(db);
+        auto info = reader.open(id, {});
+        QCOMPARE(info["page"].toInt(), 1);
+        QCOMPARE(info["offset"].toDouble(), 0.35);
+        QCOMPARE(reader.bookmarks().size(), 1);
+        QCOMPARE(reader.highlights().size(), 1);
+        int mark = reader.highlights().first().toMap()["id"].toInt();
+        reader.changeHighlight(mark, "blue");
+        QCOMPARE(reader.highlights().first().toMap()["color"].toString(), "blue");
+        reader.changeHighlight(mark, "");
+        QVERIFY(reader.highlights().isEmpty());
+        reader.bookmark(2);
+        QVERIFY(reader.bookmarks().isEmpty());
+    }
+    void epub() {
+        QTemporaryDir temp;
+        auto path = temp.filePath("book.epub");
+        makeEpub(path);
+        Document original(path);
+        QVERIFY(original.count > 2);
+        auto pos = original.position(2);
+        QCOMPARE(original.restore(pos), 2);
+        Document larger(path, {{"fontSize", 27}, {"theme", 2}});
+        QVERIFY(larger.count > original.count);
+        int page = larger.restore(pos);
+        QVERIFY(page > 2);
+        QVERIFY(larger.position(page)["character"].toInt() <= pos["character"].toInt());
+        QVERIFY(larger.position(page + 1)["character"].toInt() > pos["character"].toInt());
+        QVERIFY(larger.render(0, 420).pixelColor(0, 0).lightness() < 60);
+    }
     void imports() {
         QTemporaryDir temp;
         QString pdf = temp.filePath("a.pdf"), root = temp.filePath("managed");
