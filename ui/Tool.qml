@@ -35,7 +35,7 @@ Button {
             spacing: 7
             Glyph { visible: !!button.symbol; name: button.symbol; ink: button.tint
                     implicitWidth: button.iconSize; implicitHeight: button.iconSize }
-            Text { visible: !!text; text: button.text; color: button.tint; font.weight: Font.Medium
+            Label { visible: !!text; text: button.text; color: button.tint; font.weight: Font.DemiBold
                    font.pixelSize: 14; textFormat: Text.PlainText }
         }
     }

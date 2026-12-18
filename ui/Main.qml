@@ -33,11 +33,33 @@ ApplicationWindow {
     palette.highlightedText: dark ? "#10271d" : "white"
     palette.alternateBase: dark ? "#294638" : "#dce9df"
     color: palette.window
-    Tool {
-        anchors.centerIn: parent
-        symbol: "books"
-        text: "Library"
-        primary: true
-        onClicked: prefs.theme = (prefs.theme + 1) % 3
+    function notify(text) {
+        notice.text = text
+        toast.open()
+        dismiss.restart()
+    }
+    Connections {
+        target: catalog
+        function onMessage(text) { root.notify(text) }
+    }
+    Shelf {
+        id: shelf
+        anchors.fill: parent
+        onRead: (book) => root.notify(book.title)
+    }
+    Popup {
+        id: toast
+        x: (parent.width - width) / 2
+        y: parent.height - height - 26
+        padding: 14
+        background: Rectangle { color: root.palette.text; radius: 9 }
+        contentItem: Label {
+            id: notice
+            width: Math.min(implicitWidth, root.width - 90)
+            wrapMode: Text.Wrap
+            color: root.palette.window
+            textFormat: Text.PlainText
+        }
+        Timer { id: dismiss; interval: 4500; onTriggered: toast.close() }
     }
 }

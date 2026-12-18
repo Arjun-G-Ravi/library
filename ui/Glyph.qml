@@ -1,13 +1,12 @@
 import QtQuick
 import QtQuick.Shapes
 
-Shape {
+Item {
     id: glyph
     property string name
     property color ink: palette.text
     implicitWidth: 20
     implicitHeight: 20
-    preferredRendererType: Shape.CurveRenderer
     readonly property var paths: ({
         books: "M3 4h5v16H3z M3 8h5 M11 6v14 M14 5l4-1 4 15-4 1z",
         open: "M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20",
@@ -36,13 +35,16 @@ Shape {
         trash: "M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7",
         copy: "M8 8h12v13H8z M4 16H3V3h12v1"
     })
-    ShapePath {
-        strokeWidth: glyph.name === "more" ? 3.5 : 1.75
-        strokeColor: glyph.ink
-        fillColor: "transparent"
-        capStyle: ShapePath.RoundCap
-        joinStyle: ShapePath.RoundJoin
-        scale: Qt.size(glyph.width / 24, glyph.height / 24)
-        PathSvg { path: glyph.paths[glyph.name] || "" }
+    Shape {
+        width: 24; height: 24
+        transform: Scale { xScale: glyph.width / 24; yScale: glyph.height / 24 }
+        ShapePath {
+            strokeWidth: glyph.name === "more" ? 3.5 : 1.75
+            strokeColor: glyph.ink
+            fillColor: "transparent"
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+            PathSvg { path: glyph.paths[glyph.name] || "" }
+        }
     }
 }
