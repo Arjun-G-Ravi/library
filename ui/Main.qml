@@ -30,6 +30,8 @@ ApplicationWindow {
     palette.placeholderText: dark ? "#adb6b0" : "#606b64"
     palette.mid: dark ? "#3a403c" : "#dedfd7"
     palette.midlight: dark ? "#343c37" : "#e6e8e0"
+    palette.light: dark ? "#365948" : "#dce9df"
+    palette.dark: dark ? "#82958a" : "#67746b"
     palette.highlight: dark ? "#93d5b6" : "#215f49"
     palette.highlightedText: dark ? "#10271d" : "white"
     palette.alternateBase: dark ? "#294638" : "#dce9df"

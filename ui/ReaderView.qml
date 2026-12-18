@@ -5,6 +5,9 @@ import QtCore
 
 FocusScope {
     id: view
+    component Choice: ComboBox {
+        palette.highlightedText: root.palette.text
+    }
     focus: true
     signal leave()
     property var book: ({})
@@ -252,7 +255,7 @@ FocusScope {
             ColumnLayout {
                 visible:!!panel
                 Layout.preferredWidth:245;Layout.maximumWidth:245;Layout.fillHeight:true
-                ComboBox {
+                Choice {
                     Layout.fillWidth:true; Layout.margins:10
                     model:epub?["Contents","Bookmarks"]:["Contents","Thumbnails","Bookmarks","Highlights"]
                     currentIndex:Math.max(0,model.indexOf(panel))
@@ -468,8 +471,8 @@ FocusScope {
         x:parent.width-width-14;y:54
         contentItem:ColumnLayout {
             Label {text:"Reading preferences";font.bold:true}
-            ComboBox {model:["Serif","Sans serif"];currentIndex:type.sans?1:0;onActivated:{type.sans=currentIndex===1;resize.restart()}}
-            ComboBox {model:["Paper","Sepia","Night"];currentIndex:type.theme;onActivated:{type.theme=currentIndex;resize.restart()}}
+            Choice {model:["Serif","Sans serif"];currentIndex:type.sans?1:0;onActivated:{type.sans=currentIndex===1;resize.restart()}}
+            Choice {model:["Paper","Sepia","Night"];currentIndex:type.theme;onActivated:{type.theme=currentIndex;resize.restart()}}
             Label {text:"Text size    "+type.pixels}
             Slider {from:12;to:38;stepSize:1;value:type.pixels;onMoved:setZoom(value)}
             Label {text:"Line spacing    "+type.spacing.toFixed(1)}
