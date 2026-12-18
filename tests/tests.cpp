@@ -130,6 +130,14 @@ class Tests : public QObject {
         QTest::keyClick(w, Qt::Key_L, Qt::ControlModifier);
         QTRY_VERIFY(grid->isVisible());
     }
+    void diagnostics() {
+        DocumentMessages capture;
+        void *data = nullptr;
+        auto callback = mupdf::ll_fz_warning_callback(&data);
+        callback(data, "invalid font");
+        callback(data, "invalid font");
+        QCOMPARE(capture.messages, QStringList{"invalid font"});
+    }
     void reading() {
         QTemporaryDir temp;
         QString pdf = temp.filePath("book.pdf"), root = temp.filePath("managed");
@@ -299,7 +307,8 @@ class Tests : public QObject {
             QSignalSpy report(&db, &Library::message);
             db.importFiles({QUrl::fromLocalFile(temp.path()), QUrl::fromLocalFile(pdf)});
             QTRY_VERIFY_WITH_TIMEOUT(!report.isEmpty(), 15000);
-            qInfo() << report.first();
+            QVERIFY(db.property("importReport").toString().contains("broken.pdf"));
+            QVERIFY(db.property("importReport").toString().contains("1 failed"));
             QCOMPARE(db.total(), 2);
             QCOMPARE(QDir(root + "/books").entryList(QDir::Files).size(), 2);
             db.filter("All Books", "", "Blue Press", "added", false);

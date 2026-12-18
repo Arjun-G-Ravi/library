@@ -19,19 +19,25 @@ QImage Pages::requestImage(const QString &id, QSize *size, const QSize &requeste
     // Qt serializes asynchronous image requests for this provider. Keep its MuPDF
     // document independent of the UI thread's text selection and search state.
     QString source = id.section('/', 0, 0);
+    const int page = id.section('/', 1, 1).toInt();
+    DocumentMessages diagnostics;
     try {
         if (source != key) {
             auto options =
                 parse(QByteArray::fromBase64(source.toLatin1(), QByteArray::Base64UrlEncoding))
                     .toMap();
+            title = options["title"].toString();
             document = std::make_unique<Document>(options["path"].toString(), options);
             key = source;
         }
-        auto image = document->render(id.section('/', 1, 1).toInt(), requested.width());
+        auto image = document->render(page, requested.width());
+        if (!diagnostics.messages.isEmpty())
+            qWarning().noquote() << title << "— page" << page + 1 << "—"
+                                 << diagnostics.messages.join(" · ");
         *size = image.size();
         return image;
     } catch (const std::exception &e) {
-        qWarning() << e.what();
+        qWarning().noquote() << title << "— page" << page + 1 << "—" << e.what();
         return {};
     }
 }
@@ -42,8 +48,12 @@ Reader::~Reader() {
         *canceled = true;
 }
 void Reader::run(std::function<void()> work) {
+    DocumentMessages diagnostics;
     try {
         work();
+        if (!diagnostics.messages.isEmpty())
+            qWarning().noquote() << options["title"].toString() << "—"
+                                 << diagnostics.messages.join(" · ");
     } catch (const std::exception &e) {
         emit error(QString::fromUtf8(e.what()));
     }
@@ -66,6 +76,7 @@ QVariantMap Reader::open(QString book, QVariantMap style) {
         if (!QFile::exists(path))
             throw std::runtime_error("Managed book file is missing");
         style["path"] = path;
+        style["title"] = db.lookup(book)["title"];
         auto next = std::make_unique<Document>(path, style);
         QVariantList sizes, outline;
         for (int i = 0; i < next->count; ++i) {
@@ -243,6 +254,7 @@ void Reader::find(QString text) {
             run([&] { emit results(watcher->result()); });
     });
     watcher->setFuture(QtConcurrent::run([style = options, text, stop = canceled] {
+        DocumentMessages diagnostics;
         Document book(style["path"].toString(), style);
         struct Hits {
             QVariantList all;
@@ -262,6 +274,9 @@ void Reader::find(QString text) {
                     },
                     &hits);
         }
+        if (!diagnostics.messages.isEmpty())
+            qWarning().noquote() << style["title"].toString() << "— search —"
+                                 << diagnostics.messages.join(" · ");
         return hits.all;
     }));
 }

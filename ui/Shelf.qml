@@ -213,6 +213,7 @@ Item {
                     id: addMenu
                     MenuItem { text: "Choose files…"; onTriggered: picker.open() }
                     MenuItem { text: "Import folder…"; onTriggered: folder.open() }
+                    MenuItem { text: "Last import report"; enabled: !!catalog.importReport; onTriggered: reportDialog.open() }
                 }
             }
         }
@@ -450,6 +451,22 @@ Item {
         width: 410
         standardButtons: Dialog.Ok | Dialog.Cancel
         background: Rectangle { color: palette.window; border.color: palette.mid; radius: 10 }
+    }
+    Sheet {
+        id: reportDialog
+        title: "Last import report"
+        standardButtons: Dialog.Close
+        width: Math.min(560,shelfView.width-40)
+        height: Math.min(520,shelfView.height-40)
+        contentItem: ScrollView {
+            TextArea {
+                readOnly: true
+                selectByMouse: true
+                wrapMode: TextEdit.Wrap
+                textFormat: TextEdit.PlainText
+                text: catalog.importReport
+            }
+        }
     }
     Sheet {
         id: collectionDialog

@@ -295,10 +295,14 @@ void Library::commitImport(const QString &file, QString hash, QString format, QV
         existing.finish();
         if (!db.commit())
             check(false, db.lastError());
-        if (duplicate)
-            ++merged;
-        else
+        if (!duplicate) {
             ++added;
+            imported.insert(hash);
+        } else if (imported.contains(hash) || matched.contains(hash)) {
+            ++duplicates;
+        } else {
+            matched.insert(hash);
+        }
     } catch (...) {
         db.rollback();
         if (!duplicate) {
@@ -375,8 +379,11 @@ void Library::importFiles(const QList<QUrl> &urls) {
         return;
     busy = true;
     emit busyChanged();
-    added = duplicates = merged = 0;
+    added = duplicates = 0;
+    matched.clear();
+    imported.clear();
     failures.clear();
+    warnings.clear();
     importJob = QtConcurrent::run([this, urls] {
         QStringList files;
         for (const auto &url : urls) {
@@ -411,13 +418,19 @@ void Library::importFiles(const QList<QUrl> &urls) {
                     throw std::runtime_error("Copy failed");
                 temp->close();
                 auto digest = QString::fromLatin1(hash.result().toHex());
+                DocumentMessages diagnostics;
                 Document doc(temp->fileName());
                 if (bool(doc.doc.fz_is_document_reflowable()) != (fmt == "epub"))
                     throw std::runtime_error("Unexpected document format");
                 auto meta = doc.metadata();
                 if (meta["title"].toString().isEmpty())
                     meta["title"] = QFileInfo(path).completeBaseName();
-                auto image = doc.epub ? epubCover(temp->fileName(), meta) : doc.render(0, 460);
+                QImage image;
+                try {
+                    image = doc.epub ? epubCover(temp->fileName(), meta) : doc.render(0, 460);
+                } catch (const std::exception &e) {
+                    diagnostics.messages << QString("Cover unavailable — %1").arg(e.what());
+                }
                 const QFileInfo info(path);
                 auto calibre = calibreMetadata(info);
                 if (!calibre.isEmpty()) {
@@ -433,9 +446,12 @@ void Library::importFiles(const QList<QUrl> &urls) {
                     }
                 }
                 temp->moveToThread(thread());
-                QMetaObject::invokeMethod(this, [this, temp, digest, fmt, meta, image, path] {
+                QMetaObject::invokeMethod(this, [this, temp, digest, fmt, meta, image, path,
+                                                 notes = diagnostics.messages] {
                     try {
                         commitImport(temp->fileName(), digest, fmt, meta, image);
+                        if (!notes.isEmpty())
+                            warnings << QFileInfo(path).fileName() + "\n" + notes.join("\n");
                     } catch (const std::exception &e) {
                         failures << QFileInfo(path).fileName() + " — " + e.what();
                     }
@@ -450,15 +466,25 @@ void Library::importFiles(const QList<QUrl> &urls) {
         QMetaObject::invokeMethod(this, [this] {
             refresh();
             busy = false;
-            emit busyChanged();
             auto summary = QString("Added %1 · %2 duplicates · %3 failed")
                                .arg(added)
                                .arg(duplicates)
                                .arg(failures.size());
-            if (merged)
-                summary += QString(" · %1 matched Calibre books").arg(merged);
+            if (!matched.isEmpty())
+                summary += QString(" · %1 matched Calibre books").arg(matched.size());
+            if (!warnings.isEmpty())
+                summary += QString(" · %1 with warnings").arg(warnings.size());
+            report = summary;
             if (!failures.isEmpty())
-                summary += "\n" + failures.mid(0, 4).join("\n");
+                report += "\n\nFailed to import\n" + failures.join("\n");
+            if (!warnings.isEmpty())
+                report +=
+                    "\n\nOpened with warnings\nMuPDF could open these books. Some text, fonts or "
+                    "pages may display incorrectly. Original files were left untouched.\n\n" +
+                    warnings.join("\n\n");
+            if (!failures.isEmpty() || !warnings.isEmpty())
+                summary += "\nSee Add books → Last import report";
+            emit busyChanged();
             emit message(summary);
         });
     });

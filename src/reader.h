@@ -13,7 +13,7 @@ class Pages : public QQuickImageProvider {
     QImage requestImage(const QString &id, QSize *size, const QSize &requested) override;
 
   private:
-    QString key;
+    QString key, title;
     std::unique_ptr<Document> document;
 };
 

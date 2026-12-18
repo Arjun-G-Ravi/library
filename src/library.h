@@ -1,6 +1,7 @@
 #pragma once
 #include <QAbstractListModel>
 #include <QFuture>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QUrl>
@@ -14,6 +15,7 @@ class Library : public QAbstractListModel {
     Q_PROPERTY(int total READ total NOTIFY changed)
     Q_PROPERTY(int count READ rowCount NOTIFY changed)
     Q_PROPERTY(bool importing MEMBER busy NOTIFY busyChanged)
+    Q_PROPERTY(QString importReport MEMBER report NOTIFY busyChanged)
   public:
     explicit Library(const QString &root, QObject *parent = nullptr);
     ~Library() override;
@@ -56,6 +58,8 @@ class Library : public QAbstractListModel {
     QString section = "All Books", group, search, sort = "category";
     bool descending = false, busy = false;
     QFuture<void> importJob;
-    int added = 0, duplicates = 0, merged = 0;
-    QStringList failures;
+    int added = 0, duplicates = 0;
+    QSet<QString> matched, imported;
+    QStringList failures, warnings;
+    QString report;
 };

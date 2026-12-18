@@ -5,6 +5,25 @@
 
 using namespace mupdf;
 
+DocumentMessages::DocumentMessages() {
+    ll_fz_flush_warnings();
+    error = ll_fz_error_callback(&oldErrors);
+    warning = ll_fz_warning_callback(&oldWarnings);
+    auto collect = [](void *data, const char *message) {
+        auto &list = *static_cast<QStringList *>(data);
+        const QString text = QString::fromUtf8(message);
+        if (!text.startsWith("... repeated ") && !list.contains(text) && list.size() < 12)
+            list << text;
+    };
+    ll_fz_set_error_callback(collect, &messages);
+    ll_fz_set_warning_callback(collect, &messages);
+}
+DocumentMessages::~DocumentMessages() {
+    ll_fz_flush_warnings();
+    ll_fz_set_warning_callback(warning, oldWarnings);
+    ll_fz_set_error_callback(error, oldErrors);
+}
+
 Document::Document(const QString &path, QVariantMap style)
     : doc(QFile::encodeName(path).constData()) {
     if (doc.fz_needs_password())
