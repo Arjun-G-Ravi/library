@@ -3,6 +3,11 @@
 #include "reader.h"
 #include <QPainter>
 #include <QPdfWriter>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
 #include <QtTest>
 #include <zip.h>
 
@@ -42,6 +47,69 @@ static void makeEpub(const QString &path) {
 class Tests : public QObject {
     Q_OBJECT
   private slots:
+    void desktop() {
+        QTemporaryDir temp;
+        qputenv("XDG_CONFIG_HOME", temp.path().toUtf8());
+        QQuickStyle::setStyle("Basic");
+        Library db(temp.filePath("managed"));
+        Reader reader(db);
+        QSignalSpy report(&db, &Library::message);
+        for (int i = 0; i < 22; ++i)
+            makePdf(temp.filePath(QString("%1.pdf").arg(i)), QString("Forest %1").arg(i));
+        makeEpub(temp.filePath("sky.epub"));
+        db.importFiles({QUrl::fromLocalFile(temp.path())});
+        QTRY_VERIFY_WITH_TIMEOUT(!report.isEmpty(), 15000);
+        QCOMPARE(db.total(), 23);
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("catalog", &db);
+        engine.rootContext()->setContextProperty("reader", &reader);
+        engine.addImageProvider("pages", new Pages);
+        engine.load(QUrl("qrc:/ui/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto w = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(w);
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        auto grid = w->findChild<QQuickItem *>("books");
+        QVERIFY(grid);
+        db.filter("All Books", "", "forest", "title", false);
+        QTRY_COMPARE(grid->property("count").toInt(), 22);
+        QTest::qWait(250);
+        grid->setProperty("contentY", 120);
+        QTest::mouseClick(w, Qt::LeftButton, {}, grid->mapToScene({80, 90}).toPoint());
+        auto scroll = w->findChild<QQuickItem *>("readerScroll");
+        QVERIFY(scroll);
+        QTest::qWait(350);
+        auto point = [&](int x) {
+            return scroll
+                ->mapToScene({24 + x * (scroll->width() - 48) / 595,
+                              16 + 117 * (scroll->width() - 48) / 595})
+                .toPoint();
+        };
+        QTest::mousePress(w, Qt::LeftButton, {}, point(45));
+        QTest::mouseMove(w, point(310), 50);
+        QTest::mouseRelease(w, Qt::LeftButton, {}, point(310));
+        QTest::keyClick(w, Qt::Key_H, Qt::ControlModifier);
+        QTRY_COMPARE(reader.highlights().size(), 1);
+        QVERIFY(reader.highlights().first().toMap()["quote"].toString().contains("quiet passage"));
+        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier);
+        QTRY_COMPARE(reader.bookmarks().size(), 1);
+        QTest::keyClick(w, Qt::Key_L, Qt::ControlModifier);
+        QTRY_VERIFY(grid->isVisible());
+        QTRY_COMPARE(grid->property("contentY").toInt(), 120);
+        QTest::keyClick(w, Qt::Key_F, Qt::ControlModifier);
+        for (auto key : {Qt::Key_S, Qt::Key_K, Qt::Key_Y})
+            QTest::keyClick(w, key);
+        QTRY_COMPARE(db.rowCount(), 1);
+        QTest::mouseClick(w, Qt::LeftButton, {}, grid->mapToScene({80, 100}).toPoint());
+        QTRY_VERIFY(!grid->isVisible());
+        QTest::qWait(250);
+        QTest::keyClick(w, Qt::Key_Right);
+        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier);
+        QTRY_COMPARE(reader.bookmarks().size(), 1);
+        QCOMPARE(reader.bookmarks().first().toMap()["page"].toInt(), 1);
+        QTest::keyClick(w, Qt::Key_L, Qt::ControlModifier);
+        QTRY_VERIFY(grid->isVisible());
+    }
     void reading() {
         QTemporaryDir temp;
         QString pdf = temp.filePath("book.pdf"), root = temp.filePath("managed");
